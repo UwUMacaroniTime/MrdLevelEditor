@@ -1,0 +1,90 @@
+using System.Runtime.InteropServices;
+using MrdLevelEditor.Formats;
+
+namespace MrdLevelEditor.Editor;
+
+/// <summary>Copying records between places: fresh IDs, and references inside the copied set follow the copies.</summary>
+public static class RecordOps
+{
+    /// <summary>Script args that hold a record ID in the game's stages (demoId, dataId and mapValueId are not record IDs).</summary>
+    static readonly HashSet<string> RefArgs = new(StringComparer.OrdinalIgnoreCase)
+        { "gimmickID", "posID", "sensorId", "targetId", "waterId", "conveyorId", "ghostId" };
+
+    public static bool IsRefArg(string name) => RefArgs.Contains(name);
+
+    /// <summary>ID 1 (camera view area) and ID 2 (player start) must stay unique, so they are never copied.</summary>
+    public static List<StageRecord> Copyable(IEnumerable<StageRecord> recs) => recs.Where(r => r.Id > 2).ToList();
+
+    /// <summary>Independent copies of <paramref name="src"/> for <paramref name="st"/>, moved by (dx, dy). Not added to the stage.</summary>
+    public static List<StageRecord> Instantiate(StageFile st, IReadOnlyList<StageRecord> src, int dx, int dy)
+    {
+        var used = st.Records.Select(r => r.Id).ToHashSet();
+        uint id = st.NextFreeId();
+        var map = new Dictionary<uint, uint>();
+        var copies = new List<StageRecord>();
+        foreach (var s in src)
+        {
+            while (used.Contains(id)) id += 10;
+            used.Add(id);
+            var c = s.Clone();
+            c.Id = id;
+            if (st.Records.Count > 0) c.Stage = st.StageNumber;
+            c.X += dx; c.Y += dy;
+            map.TryAdd(s.Id, id);
+            copies.Add(c);
+        }
+        foreach (var c in copies)
+            ForEachRef(c, old => map.TryGetValue(old, out var n) ? n : old);
+        return copies;
+    }
+
+    /// <summary>Rewrite the anchor and every ID argument of a record (0 = none, left alone).</summary>
+    public static void ForEachRef(StageRecord r, Func<uint, uint> replace)
+    {
+        if (r.AnchorId != 0) r.AnchorId = replace(r.AnchorId);
+        for (int s = 0; s < StageRecord.ScriptCount; s++)
+            for (int a = 0; a < StageRecord.ArgCount; a++)
+            {
+                var (name, v) = r.Arg(s, a);
+                if (!IsRefArg(name) || v < 1 || v > uint.MaxValue || v != Math.Floor(v)) continue;
+                uint n = replace((uint)v);
+                if (n != (uint)v) r.SetArg(s, a, name, n);
+            }
+    }
+}
+
+public static class RecordClipboard
+{
+    const string Format = "MrdLevelEditor.Records.1";
+
+    public static byte[] Pack(IReadOnlyList<StageRecord> recs)
+    {
+        var b = new byte[4 + recs.Count * StageRecord.Size];
+        BitConverter.TryWriteBytes(b, recs.Count);      // the clipboard may round sizes up, so store the count
+        for (int i = 0; i < recs.Count; i++) recs[i].Data.CopyTo(b, 4 + i * StageRecord.Size);
+        return b;
+    }
+
+    public static List<StageRecord> Unpack(byte[] b)
+    {
+        var list = new List<StageRecord>();
+        if (b.Length < 4) return list;
+        int n = BitConverter.ToInt32(b, 0);
+        if (n < 0 || 4 + (long)n * StageRecord.Size > b.Length) return list;
+        for (int i = 0; i < n; i++) list.Add(new StageRecord(b.AsSpan(4 + i * StageRecord.Size, StageRecord.Size).ToArray()));
+        return list;
+    }
+
+    public static void Set(IReadOnlyList<StageRecord> recs)
+    {
+        var d = new DataObject();
+        d.SetData(Format, false, new MemoryStream(Pack(recs)));
+        Clipboard.SetDataObject(d, true, 5, 50);
+    }
+
+    public static List<StageRecord> Get()
+    {
+        try { return Clipboard.GetDataObject()?.GetData(Format, false) is MemoryStream ms ? Unpack(ms.ToArray()) : new(); }
+        catch (ExternalException) { return new(); }
+    }
+}

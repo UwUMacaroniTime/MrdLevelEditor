@@ -1,0 +1,92 @@
+using MrdLevelEditor.Editor;
+using MrdLevelEditor.Formats;
+
+namespace MrdLevelEditor;
+
+static class Program
+{
+    [STAThread]
+    static void Main(string[] args)
+    {
+        ApplicationConfiguration.Initialize();
+        if (args.Length == 3 && args[0] == "--selftest")
+        {
+            if (!GamePaths.TryInit()) { Environment.ExitCode = 2; return; }
+            Environment.ExitCode = SelfTest.Run(args[1], args[2]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--build-prefabs")
+        {
+            if (!GamePaths.TryInit()) { Environment.ExitCode = 2; return; }
+            Environment.ExitCode = PrefabBuilder.Run(args[1]);
+            return;
+        }
+        if (!GamePaths.TryInit())
+        {
+            using var dlg = new FolderBrowserDialog { Description = "Select the game_data folder (the one containing romfs\\ and tools\\)" };
+            while (true)
+            {
+                if (dlg.ShowDialog() != DialogResult.OK) return;
+                if (GamePaths.IsRoot(dlg.SelectedPath)) { GamePaths.Set(dlg.SelectedPath); break; }
+                MessageBox.Show("That folder does not contain romfs\\Data\\Anime\\Anime_EN.dat.");
+            }
+        }
+        AssetLibrary assets;
+        try { assets = new AssetLibrary(); }
+        catch (Exception ex) { MessageBox.Show($"Could not read game assets:\n{ex.Message}", "Mad Rat Dead Level Editor"); return; }
+
+        if (args.Length == 4 && args[0] == "--picker-shot")
+        {
+            // open the anime picker on ANIME/SEQ, wait for thumbnails, capture it, exit
+            using var sc = new SpriteCache(assets);
+            EditorContext.Assets = assets; EditorContext.Sprites = sc;
+            var dlg = new AnimePicker(assets, sc, args[1], int.Parse(args[2]));
+            dlg.Shown += async (_, _) =>
+            {
+                for (int i = 0; i < 240 && (sc.Pending > 0 || i < 12); i++) await Task.Delay(250);
+                await Task.Delay(600);
+                using var bmp = new System.Drawing.Bitmap(dlg.Width, dlg.Height);
+                dlg.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, dlg.Width, dlg.Height));
+                bmp.Save(args[3]);
+                dlg.Close();
+            };
+            Application.Run(dlg);
+            return;
+        }
+        var form = new MainForm(assets);
+        if (args.Length >= 3 && args[0] == "--leaktest")
+        {
+            form.Shown += async (_, _) => await LeakTest.Run(form, assets, args[1], args[2..]);
+            Application.Run(form);
+            return;
+        }
+        // --screenshot STAGE OUT [ID] [--view X Y ZOOM] [--parallax] [--gizmo MODE] [--prefab NAME]
+        bool wantParallax = args.Contains("--parallax");
+        int vi = Array.IndexOf(args, "--view");
+        float V(int i) => float.Parse(args[vi + i], System.Globalization.CultureInfo.InvariantCulture);
+        if (args.Length >= 3 && args[0] == "--screenshot")
+        {
+            // load a stage, optionally select an ID, wait for sprites, save a picture of the whole window, exit
+            form.Shown += async (_, _) =>
+            {
+                form.LoadStage(args[1]);
+                if (args.Length >= 4 && uint.TryParse(args[3], out var sel)) form.SelectId(sel);
+                int gi = Array.IndexOf(args, "--gizmo"), pi = Array.IndexOf(args, "--prefab");
+                if (gi > 0) form.SetGizmo(Enum.Parse<GizmoMode>(args[gi + 1], true));
+                if (pi > 0) form.ShowPrefabTab(args[pi + 1]);
+                if (vi > 0) form.SetView(wantParallax, V(1), V(2), V(3));
+                for (int i = 0; i < 1200 && form.PendingSprites > 0 || i < 20; i++) await Task.Delay(250);
+                await Task.Delay(500);
+                using var bmp = new System.Drawing.Bitmap(form.Width, form.Height);
+                form.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, form.Width, form.Height));
+                bmp.Save(args[2]);
+                File.WriteAllText(args[2] + ".txt", $"sprite pass {form.LastSpriteMs:0.0} ms");
+                form.ForceClose();
+            };
+            Application.Run(form);
+            return;
+        }
+        if (args.Length > 0 && File.Exists(args[0])) form.Shown += (_, _) => form.LoadStage(args[0]);
+        Application.Run(form);
+    }
+}

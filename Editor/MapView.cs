@@ -1,0 +1,786 @@
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using Blend = MrdLevelEditor.Formats.Blend;
+using System.Drawing.Imaging;
+using System.Numerics;
+using MrdLevelEditor.Formats;
+
+namespace MrdLevelEditor.Editor;
+
+/// <summary>Pannable/zoomable stage view. World coordinates are y-down like the screen.</summary>
+public sealed class MapView : Control
+{
+    public StageFile? Stage { get; private set; }
+    public SpriteCache? Sprites { get; set; }
+    public HashSet<StageRecord> Selection { get; } = new();
+
+    public bool[] LayerVisible { get; } = Enumerable.Repeat(true, 16).ToArray();
+    public bool[] HitKindVisible { get; } = Enumerable.Repeat(true, StageRecord.HitKindNames.Length).ToArray();
+    /// <summary>How opaque (0-255, record alpha included) a sprite must be under the cursor to be picked ahead of others.</summary>
+    public int PickAlpha = 191;
+    public bool ShowTiles = true, ShowActors = true, ShowAreas = true, ShowRuntime = false, ShowLabels = false, ShowSprites = true;
+    public int Snap = 16;
+
+    public event Action? SelectionChanged;
+    public event Action<List<(StageRecord R, int OldX, int OldY, int NewX, int NewY)>>? MoveCommitted;
+    public event Action<PointF>? CursorWorld;
+    public event Action<StageRecord>? ObjectDoubleClicked;
+
+    protected override void OnMouseDoubleClick(MouseEventArgs e)
+    {
+        base.OnMouseDoubleClick(e);
+        if (e.Button == MouseButtons.Left && Selection.Count == 1) ObjectDoubleClicked?.Invoke(Selection.First());
+    }
+
+    float zoom = 0.1f;
+    PointF pan;                       // world coord at screen (0,0)
+    List<StageRecord> order = new();
+
+    Point mouseDown, lastMouse;
+    enum Drag { None, Pan, Move, Band, Gizmo, Resize }
+    Drag drag;
+    List<(StageRecord R, int X, int Y)> moveStart = new();
+    Rectangle band;
+
+    public MapView()
+    {
+        DoubleBuffered = true;
+        ResizeRedraw = true;
+        BackColor = Color.FromArgb(28, 28, 36);
+        SetStyle(ControlStyles.Selectable, true);
+        TabStop = true;
+        AllowDrop = true;
+    }
+
+    // ---- transform gizmo and area handles
+    GizmoMode gizmoMode = GizmoMode.Move;
+    GizmoPart part;                                         // being dragged
+    Vector2 dragPivot;                                      // world
+    float dragAxis;
+    GizmoMode dragMode;
+    List<(StageRecord R, byte[] Before, QuadEdit Quad)> snapshot = new();
+    int resizeHandle;
+    public event Action<List<(StageRecord R, byte[] Before)>, string>? EditCommitted;
+
+    public GizmoMode GizmoMode
+    {
+        get => gizmoMode;
+        set { if (drag == Drag.None) { gizmoMode = value; Invalidate(); } }
+    }
+
+    static bool IsArea(StageRecord r) => r.Kind is 2 or 7 || r.Id == 1;
+    /// <summary>The game ignores rotation and scale on the camera area, player start and regions.</summary>
+    static bool CanTransform(StageRecord r) => r.Id > 2 && r.Kind != 7;
+    static float QuadRotation(StageRecord r) => CanTransform(r) ? r.Rotation : 0;
+
+    List<StageRecord> GizmoTargets() => Selection.Where(Pickable).ToList();
+
+    StageRecord? ResizeTarget()
+    {
+        if (!ShowAreas || Selection.Count != 1) return null;
+        var r = Selection.First();
+        return IsArea(r) && r.HasQuad && Pickable(r) ? r : null;
+    }
+
+    /// <summary>What the gizmo acts on: mode, pivot (world) and axis angle. Null = nothing to show.</summary>
+    (GizmoMode Mode, Vector2 Pivot, float Axis)? GizmoState()
+    {
+        if (gizmoMode == GizmoMode.Select) return null;
+        if (drag == Drag.Gizmo && dragMode != GizmoMode.Move) return (dragMode, dragPivot, dragMode == GizmoMode.Rotate && snapshot.Count == 1 ? snapshot[0].R.Rotation : dragAxis);
+        var t = GizmoTargets();
+        if (t.Count == 0) return null;
+        var mode = gizmoMode;
+        if (mode != GizmoMode.Move)
+        {
+            var can = t.Where(CanTransform).ToList();
+            if (can.Count == 0) mode = GizmoMode.Move; else t = can;
+        }
+        if (t.Count == 1)
+        {
+            var r = t[0];
+            // an area's position is usually one of its corners: keep the arms clear of that handle, but rotate about the real origin
+            var pivot = PosOf(r);
+            if (IsArea(r) && r.HasQuad && mode != GizmoMode.Rotate)
+                pivot += Vector2.TransformNormal(new QuadEdit(r).Centre, Matrix3x2.CreateRotation(QuadRotation(r) * MathF.PI / 180));
+            return (mode, pivot, mode == GizmoMode.Move ? 0 : r.Rotation);
+        }
+        return (mode, new((t.Min(r => r.X) + t.Max(r => r.X)) / 2f, (t.Min(r => r.Y) + t.Max(r => r.Y)) / 2f), 0);
+    }
+
+    GizmoPart GizmoHit(Point p) =>
+        GizmoState() is { } s ? Gizmo.Hit(s.Mode, ToScreen(s.Pivot.X, s.Pivot.Y), s.Axis, new(p.X, p.Y)) : GizmoPart.None;
+
+    IEnumerable<(int Id, Vector2 P)> ScreenHandles(StageRecord r)
+    {
+        var q = new QuadEdit(r);
+        var m = QuadMatrix(r);
+        var all = q.Handles().Select(h => (h.Id, P: Vector2.Transform(h.P, m))).ToList();
+        if (!q.IsRect) return all;
+        // no room for edge handles on a short side
+        float w = Vector2.Distance(all[0].P, all[2].P), h = Vector2.Distance(all[0].P, all[5].P);
+        return all.Where(x => !(x.Id is 1 or 7 && w < 36) && !(x.Id is 3 or 5 && h < 36));
+    }
+
+    int HandleHit(Point p)
+    {
+        if (ResizeTarget() is not { } r) return -1;
+        foreach (var h in ScreenHandles(r))
+            if (Math.Abs(h.P.X - p.X) <= 6 && Math.Abs(h.P.Y - p.Y) <= 6) return h.Id;
+        return -1;
+    }
+
+    void Snapshot(IEnumerable<StageRecord> recs) =>
+        snapshot = recs.Select(r => (r, (byte[])r.Data.Clone(), new QuadEdit(r))).ToList();
+
+    void Restore() { foreach (var (r, b, _) in snapshot) b.CopyTo(r.Data, 0); }
+
+    static Vector2 Rotate(Vector2 v, float degrees) => Vector2.TransformNormal(v, Matrix3x2.CreateRotation(degrees * MathF.PI / 180));
+
+    void DragGizmo(Point p, bool shift)
+    {
+        Restore();      // always work from the start state so rounding can't build up
+        var world = new Vector2(p.X, p.Y) / zoom + new Vector2(pan.X, pan.Y);
+        var from = new Vector2(mouseDown.X, mouseDown.Y) / zoom + new Vector2(pan.X, pan.Y);
+        if (dragMode == GizmoMode.Move)
+        {
+            int sn = shift ? 1 : Math.Max(1, Snap);
+            int dx = part == GizmoPart.Y ? 0 : (int)MathF.Round((world.X - from.X) / sn) * sn;
+            int dy = part == GizmoPart.X ? 0 : (int)MathF.Round((world.Y - from.Y) / sn) * sn;
+            foreach (var (r, _, _) in snapshot) { r.X += dx; r.Y += dy; }
+        }
+        else if (dragMode == GizmoMode.Rotate)
+        {
+            Vector2 a = from - dragPivot, b = world - dragPivot;
+            int step = shift ? 1 : 15;
+            float deg = (MathF.Atan2(b.Y, b.X) - MathF.Atan2(a.Y, a.X)) * 180 / MathF.PI;
+            int d = (int)MathF.Round(MathF.IEEERemainder(deg, 360) / step) * step;
+            if (d == 0) return;
+            foreach (var (r, _, _) in snapshot)
+            {
+                r.Rotation = (r.Rotation + d) % 360;
+                if (snapshot.Count == 1) continue;
+                var v = dragPivot + Rotate(new Vector2(r.X, r.Y) - dragPivot, d);
+                r.X = (int)MathF.Round(v.X); r.Y = (int)MathF.Round(v.Y);
+            }
+        }
+        else
+        {
+            var (ax, ay) = Gizmo.Axes(dragAxis);
+            float Along(Vector2 axis)
+            {
+                float s = Vector2.Dot(from - dragPivot, axis);
+                return Math.Abs(s) < 1e-3f ? 1 : Vector2.Dot(world - dragPivot, axis) / s;
+            }
+            float uniform = 1 + ((p.X - mouseDown.X) - (p.Y - mouseDown.Y)) / 100f;
+            float Step(float f)
+            {
+                float st = shift ? .01f : .05f;
+                float v = MathF.Round(f / st) * st;
+                return Math.Abs(v) < st / 2 ? (f < 0 ? -st : st) : v;
+            }
+            float fx = part == GizmoPart.Y ? 1 : Step(part == GizmoPart.X ? Along(ax) : uniform);
+            float fy = part == GizmoPart.X ? 1 : Step(part == GizmoPart.Y ? Along(ay) : uniform);
+            foreach (var (r, _, q) in snapshot)
+            {
+                bool multi = snapshot.Count > 1;
+                if (multi)
+                {
+                    var v = dragPivot + (new Vector2(r.X, r.Y) - dragPivot) * new Vector2(fx, fy);
+                    r.X = (int)MathF.Round(v.X); r.Y = (int)MathF.Round(v.Y);
+                }
+                float sx = fx, sy = fy;
+                if (multi && Math.Abs(MathF.IEEERemainder(r.Rotation, 180)) > 45) (sx, sy) = (sy, sx);   // lying on its side
+                if (r.Kind == 2) q.Scale(r, Math.Max(.01f, Math.Abs(sx)), Math.Max(.01f, Math.Abs(sy)), multi ? Vector2.Zero : q.Centre);
+                else { r.ScaleX = Scaled(r.ScaleX, sx); r.ScaleY = Scaled(r.ScaleY, sy); }
+            }
+        }
+
+        static int Scaled(int v, float f)
+        {
+            int n = (int)MathF.Round(v * f);
+            return n != 0 || v == 0 ? n : Math.Sign(v) * (f < 0 ? -1 : 1);
+        }
+    }
+
+    void DragResize(Point p, bool shift, bool alt)
+    {
+        Restore();
+        var (r, _, q) = snapshot[0];
+        var d = Rotate(new Vector2(p.X - mouseDown.X, p.Y - mouseDown.Y) / zoom, -QuadRotation(r));
+        int sn = shift ? 1 : Math.Max(1, Snap);
+        q.Drag(r, resizeHandle, (int)MathF.Round(d.X / sn) * sn, (int)MathF.Round(d.Y / sn) * sn, alt, sn);
+    }
+
+    /// <summary>Esc: put everything back as it was before the current drag.</summary>
+    public bool CancelDrag()
+    {
+        if (drag is Drag.Gizmo or Drag.Resize) Restore();
+        else if (drag == Drag.Move) foreach (var (r, x, y) in moveStart) { r.X = x; r.Y = y; }
+        else return false;
+        drag = Drag.None; part = GizmoPart.None; snapshot = new();
+        Invalidate();
+        return true;
+    }
+
+    void DrawGizmo(Graphics g)
+    {
+        if (GizmoState() is { } s)
+            Gizmo.Draw(g, s.Mode, ToScreen(s.Pivot.X, s.Pivot.Y), s.Axis, part);
+        if (ResizeTarget() is { } r)
+            foreach (var h in ScreenHandles(r))
+            {
+                g.FillRectangle(Brushes.White, h.P.X - 5, h.P.Y - 5, 10, 10);
+                g.DrawRectangle(Pens.Black, h.P.X - 5, h.P.Y - 5, 10, 10);
+            }
+    }
+
+    // ---- dropping prefabs
+    public const string PrefabFormat = "MrdLevelEditor.Prefab";
+    public event Action<string, PointF>? PrefabDropped;
+    public event Action<Point>? MenuRequested;
+    protected override void OnDragEnter(DragEventArgs e)
+    {
+        e.Effect = Stage != null && e.Data?.GetDataPresent(PrefabFormat) == true ? DragDropEffects.Copy : DragDropEffects.None;
+    }
+    protected override void OnDragDrop(DragEventArgs e)
+    {
+        if (Stage != null && e.Data?.GetData(PrefabFormat) is string name)
+        {
+            Focus();
+            PrefabDropped?.Invoke(name, SnapWorld(ToWorld(PointToClient(new Point(e.X, e.Y)))));
+        }
+    }
+
+    public PointF SnapWorld(PointF p)
+    {
+        int s = Math.Max(1, Snap);
+        return new(MathF.Round(p.X / s) * s, MathF.Round(p.Y / s) * s);
+    }
+
+    /// <summary>Where a paste should land: under the cursor if it is over the map, else the middle of the view.</summary>
+    public PointF PasteTarget
+    {
+        get
+        {
+            var c = PointToClient(MousePosition);
+            return SnapWorld(ClientRectangle.Contains(c) ? ToWorld(c) : ViewCenterWorld);
+        }
+    }
+
+    public float Zoom => zoom;
+
+    public void SetStage(StageFile? s)
+    {
+        Stage = s;
+        mapDb = MapDatabase.ForStage(s?.StageNumber ?? 0);
+        Selection.Clear();
+        moveStart = new(); drag = Drag.None; part = GizmoPart.None; snapshot = new();
+        RefreshOrder();
+        FrameAll();
+        SelectionChanged?.Invoke();
+    }
+
+    public void RefreshOrder()
+    {
+        byId.Clear();
+        if (Stage == null) { order = new(); Invalidate(); return; }
+        foreach (var r in Stage.Records) byId.TryAdd(r.Id, r);
+        var idx = new Dictionary<StageRecord, int>();
+        for (int i = 0; i < Stage.Records.Count; i++) idx[Stage.Records[i]] = i;
+        order = Stage.Records.OrderBy(r => r.Layer).ThenBy(r => r.ZOffset).ThenBy(r => idx[r]).ToList();
+        Selection.RemoveWhere(r => !idx.ContainsKey(r));
+        Invalidate();
+    }
+
+    // ---------------------------------------------------------------- transforms
+
+    Vector2 ToScreen(float wx, float wy) => new((wx - pan.X) * zoom, (wy - pan.Y) * zoom);
+    PointF ToWorld(Point p) => new(p.X / zoom + pan.X, p.Y / zoom + pan.Y);
+    Matrix3x2 WorldToScreen => Matrix3x2.CreateTranslation(-pan.X, -pan.Y) * Matrix3x2.CreateScale(zoom);
+
+    // ---- parallax preview
+    readonly Dictionary<uint, StageRecord> byId = new();
+    MapDatabase mapDb = new();
+    bool parallax;
+    public const int GameplayLayer = 5;
+
+    /// <summary>Show layers displaced as the game's perspective camera would from the view centre; only layer 5 can be picked.</summary>
+    public bool Parallax
+    {
+        get => parallax;
+        set
+        {
+            if (parallax == value) return;
+            parallax = value;
+            if (value) Selection.RemoveWhere(r => !Pickable(r));
+            SelectionChanged?.Invoke();
+            Invalidate();
+        }
+    }
+
+    public bool Pickable(StageRecord r) => !parallax || r.Layer == GameplayLayer;
+
+    float FactorOf(StageRecord r) => parallax && r.Flat == 0 ? mapDb.Factor(r.Layer) : 0;
+
+    /// <summary>Records without an anchor (id 0 or missing) are anchored to the world origin.</summary>
+    Vector2 AnchorOf(StageRecord r) => byId.TryGetValue(r.AnchorId, out var a) ? new(a.X, a.Y) : Vector2.Zero;
+
+    /// <summary>
+    /// The game scales an object at depth z about its anchor by k = (z+d)/d so that perspective leaves its size alone;
+    /// what remains is a displacement of (camera - anchor) * z/(z+d).
+    /// </summary>
+    public Vector2 ShiftOf(StageRecord r)
+    {
+        float f = FactorOf(r);
+        if (f == 0) return Vector2.Zero;
+        return (new Vector2(pan.X + Width / 2f / zoom, pan.Y + Height / 2f / zoom) - AnchorOf(r)) * f;
+    }
+
+    Vector2 PosOf(StageRecord r) => new Vector2(r.X, r.Y) + ShiftOf(r);
+    Vector2 ScreenPos(StageRecord r) { var p = PosOf(r); return ToScreen(p.X, p.Y); }
+
+    /// <summary>Camera position at which the object appears in the middle of the view.</summary>
+    Vector2 FocusOf(StageRecord r)
+    {
+        float f = FactorOf(r);
+        return (new Vector2(r.X, r.Y) - AnchorOf(r) * f) / (1 - f);
+    }
+
+    Matrix3x2 ObjMatrix(StageRecord r) =>
+        Matrix3x2.CreateScale(r.ScaleX / 100f, r.ScaleY / 100f)
+        * Matrix3x2.CreateRotation(r.Rotation * MathF.PI / 180f)
+        * Matrix3x2.CreateTranslation(PosOf(r));
+
+    bool Passes(StageRecord r)
+    {
+        if (r.Layer >= 0 && r.Layer < LayerVisible.Length && !LayerVisible[r.Layer]) return false;
+        if (r.HitKind >= 0 && r.HitKind < HitKindVisible.Length && !HitKindVisible[r.HitKind]) return false;
+        if (!r.SpawnOnLoad && !ShowRuntime) return false;
+        if (r.Kind == 6 && !ShowTiles) return false;
+        if (r.Kind == 1 && !ShowActors) return false;
+        if ((r.Kind == 2 || r.Kind == 7) && !ShowAreas && string.IsNullOrEmpty(r.AnimeName)) return false;
+        return true;
+    }
+
+    SpriteImage? SpriteOf(StageRecord r)
+    {
+        if (!ShowSprites || Sprites == null || string.IsNullOrEmpty(r.AnimeName)) return null;
+        return Sprites.TryGet(r.AnimeName, r.Seq, out var img) ? img : null;
+    }
+
+    /// <summary>Sprite pixel space -> screen.</summary>
+    Matrix3x2 SpriteMatrix(StageRecord r, SpriteImage si) =>
+        Matrix3x2.CreateTranslation(-si.OriginX, -si.OriginY) * ObjMatrix(r) * WorldToScreen;
+
+    /// <summary>Hit-quad space -> screen. Rotation applies (except to the camera area and regions), scale does not.</summary>
+    Matrix3x2 QuadMatrix(StageRecord r) =>
+        Matrix3x2.CreateRotation(QuadRotation(r) * MathF.PI / 180f) * Matrix3x2.CreateTranslation(PosOf(r)) * WorldToScreen;
+
+    PointF[] QuadScreen(StageRecord r)
+    {
+        var m = QuadMatrix(r);
+        PointF P(int i) { var c = r.Corner(i); var v = Vector2.Transform(new Vector2(c.X, c.Y), m); return new PointF(v.X, v.Y); }
+        return new[] { P(0), P(1), P(3), P(2) };
+    }
+
+    RectangleF ScreenBounds(StageRecord r)
+    {
+        var pts = new List<Vector2>();
+        var si = SpriteOf(r);
+        if (si != null)
+        {
+            var m = SpriteMatrix(r, si);
+            float w = si.Width, h = si.Height;
+            pts.Add(Vector2.Transform(new(0, 0), m)); pts.Add(Vector2.Transform(new(w, 0), m));
+            pts.Add(Vector2.Transform(new(0, h), m)); pts.Add(Vector2.Transform(new(w, h), m));
+        }
+        if (r.HasQuad && (si == null || ShowAreas)) pts.AddRange(QuadScreen(r).Select(p => new Vector2(p.X, p.Y)));
+        if (pts.Count == 0)
+        {
+            var c = ScreenPos(r);
+            return new RectangleF(c.X - 6, c.Y - 6, 12, 12);
+        }
+        float x0 = pts.Min(p => p.X), y0 = pts.Min(p => p.Y), x1 = pts.Max(p => p.X), y1 = pts.Max(p => p.Y);
+        return RectangleF.FromLTRB(x0, y0, x1, y1);
+    }
+
+    // ---------------------------------------------------------------- painting
+
+    static readonly Dictionary<int, Color> BodyColors = new()
+    {
+        [0] = Color.FromArgb(70, 60, 140, 255),   // solid
+        [1] = Color.FromArgb(70, 255, 150, 40),   // dynamic
+        [2] = Color.FromArgb(50, 255, 230, 60),   // sensor
+        [3] = Color.FromArgb(50, 255, 120, 200),  // dynamic sensor
+        [4] = Color.FromArgb(70, 80, 255, 120),   // one-way
+        [5] = Color.FromArgb(70, 200, 120, 255),  // kinematic
+    };
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(BackColor);
+        if (Stage == null)
+        {
+            TextRenderer.DrawText(g, "File > Open stage... (romfs/Data/Map/StageXXXX.dat or a .dec)", Font, ClientRectangle, Color.Gray);
+            return;
+        }
+        g.InterpolationMode = zoom < 0.2f ? InterpolationMode.Bilinear : InterpolationMode.HighQualityBilinear;
+        g.PixelOffsetMode = PixelOffsetMode.Half;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var client = new RectangleF(0, 0, Width, Height);
+        using var labelFont = new Font("Segoe UI", 8f);
+
+        DrawSprites(g);
+        foreach (var r in order)
+        {
+            if (!Passes(r)) continue;
+            bool hasSprite = SpriteOf(r) != null;
+            if (r.Id == 1 && r.HasQuad) { DrawViewArea(g, r); continue; }
+            if (r.Id == 2) { DrawStart(g, r); continue; }
+            if (ShowAreas && r.HasQuad && (r.Kind == 2 || r.Kind == 7))
+            {
+                var q = QuadScreen(r);
+                var col = r.Kind == 7 ? Color.FromArgb(40, 255, 255, 255) : BodyColors.GetValueOrDefault(r.BodyType, Color.FromArgb(60, 200, 200, 200));
+                using (var br = new SolidBrush(col)) g.FillPolygon(br, q);
+                bool scripted = r.ScriptNames().Any();
+                using var pen = new Pen(scripted ? Color.FromArgb(220, 230, 120, 255) : Color.FromArgb(200, col.R, col.G, col.B), scripted ? 2 : 1);
+                if (r.Kind == 7) pen.DashStyle = DashStyle.Dash;
+                g.DrawPolygon(pen, q);
+            }
+            else if (!hasSprite)
+            {
+                var c = ScreenPos(r);
+                var col = string.IsNullOrEmpty(r.AnimeName) ? Color.Orange : Color.FromArgb(150, 160, 160, 160);
+                using var br = new SolidBrush(col);
+                g.FillRectangle(br, c.X - 4, c.Y - 4, 8, 8);
+            }
+            if (ShowLabels && zoom > 0.08f)
+            {
+                var c = ScreenPos(r);
+                TextRenderer.DrawText(g, r.Id.ToString(), labelFont, new Point((int)c.X + 5, (int)c.Y - 14), Color.White);
+            }
+        }
+        using (var selPen = new Pen(Color.Yellow, 1.5f) { DashStyle = DashStyle.Dash })
+            foreach (var r in Selection)
+            {
+                var b = ScreenBounds(r);
+                g.DrawRectangle(selPen, b.X, b.Y, b.Width, b.Height);
+                var c = ScreenPos(r);
+                g.DrawLine(Pens.Yellow, c.X - 6, c.Y, c.X + 6, c.Y);
+                g.DrawLine(Pens.Yellow, c.X, c.Y - 6, c.X, c.Y + 6);
+            }
+        DrawGizmo(g);
+        if (drag == Drag.Band)
+        {
+            using var bp = new Pen(Color.White) { DashStyle = DashStyle.Dot };
+            g.DrawRectangle(bp, band);
+        }
+    }
+
+    public double LastSpriteMs { get; private set; }
+    Bitmap? frame;
+    static readonly Vector4[] NoTint = { Vector4.One };
+
+    /// <summary>Software-composite every visible sprite back to front (GDI+ has no additive blending).</summary>
+    unsafe void DrawSprites(Graphics g)
+    {
+        int fw = Math.Max(1, Width), fh = Math.Max(1, Height);
+        if (frame == null || frame.Width != fw || frame.Height != fh)
+        {
+            frame?.Dispose();
+            frame = new Bitmap(fw, fh, PixelFormat.Format32bppRgb);
+        }
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var items = new List<(SpriteImage Si, Matrix3x2 M, Vector4[] Tint, float Y0, float Y1)>();
+        foreach (var r in order)
+        {
+            if (!Passes(r)) continue;
+            var si = SpriteOf(r);
+            if (si == null) continue;
+            var m = SpriteMatrix(r, si);
+            float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+            for (int i = 0; i < 4; i++)
+            {
+                var p = Vector2.Transform(new Vector2((i & 1) * si.Width, (i >> 1) * si.Height), m);
+                x0 = Math.Min(x0, p.X); x1 = Math.Max(x1, p.X); y0 = Math.Min(y0, p.Y); y1 = Math.Max(y1, p.Y);
+            }
+            if (x1 < 0 || y1 < 0 || x0 > fw || y0 > fh) continue;
+            bool white = r.ColorR == 255 && r.ColorG == 255 && r.ColorB == 255 && r.ColorA == 255;
+            var tint = white ? NoTint : new[] { new Vector4(r.ColorR, r.ColorG, r.ColorB, r.ColorA) / 255f };
+            // surface pixels -> sprite units -> screen
+            items.Add((si, Matrix3x2.CreateScale(1 / si.Resolution) * m, tint, y0, y1));
+        }
+        var d = frame.LockBits(new Rectangle(0, 0, fw, fh), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
+        try
+        {
+            byte* dst = (byte*)d.Scan0;
+            int stride = d.Stride;
+            uint back = (uint)BackColor.ToArgb();
+            const int Band = 32;
+            Parallel.For(0, (fh + Band - 1) / Band, bi =>
+            {
+                int by0 = bi * Band, by1 = Math.Min(fh, by0 + Band);
+                for (int y = by0; y < by1; y++) new Span<uint>(dst + (long)y * stride, fw).Fill(back);
+                foreach (var it in items)
+                    if (it.Y1 >= by0 && it.Y0 <= by1)
+                        Raster.Draw(dst, fw, fh, stride, it.Si.Surface, new RectangleF(0, 0, it.Si.Surface.Width, it.Si.Surface.Height),
+                                    it.M, false, it.Tint, Blend.Alpha, by0, by1);
+            });
+        }
+        finally { frame.UnlockBits(d); }
+        LastSpriteMs = sw.Elapsed.TotalMilliseconds;
+        g.DrawImage(frame, new Rectangle(0, 0, fw, fh), 0, 0, fw, fh, GraphicsUnit.Pixel);
+    }
+
+    void DrawViewArea(Graphics g, StageRecord r)
+    {
+        var a = r.Corner(0); var b = r.Corner(3);
+        var p = ToScreen(r.X + Math.Min(a.X, b.X), r.Y + Math.Min(a.Y, b.Y));
+        var q = ToScreen(r.X + Math.Max(a.X, b.X), r.Y + Math.Max(a.Y, b.Y));
+        using var pen = new Pen(Color.FromArgb(90, 255, 255, 255), 1.5f) { DashStyle = DashStyle.DashDot };
+        g.DrawRectangle(pen, p.X, p.Y, q.X - p.X, q.Y - p.Y);
+        TextRenderer.DrawText(g, "boss camera view area (id 1)", Font, new Point((int)p.X + 4, (int)p.Y + 4), Color.Gray);
+    }
+
+    void DrawStart(Graphics g, StageRecord r)
+    {
+        var c = ScreenPos(r);
+        using var br = new SolidBrush(Color.FromArgb(220, 255, 60, 60));
+        g.FillEllipse(br, c.X - 7, c.Y - 7, 14, 14);
+        TextRenderer.DrawText(g, "START", Font, new Point((int)c.X + 9, (int)c.Y - 8), Color.FromArgb(255, 120, 120));
+    }
+
+    // ---------------------------------------------------------------- hit testing
+
+    /// <summary>Everything under the point, topmost first: solid hits, and separately what is only faintly there.</summary>
+    (List<StageRecord> Solid, List<StageRecord> Faint) HitsAt(Point p)
+    {
+        List<StageRecord> solid = new(), faint = new();
+        for (int i = order.Count - 1; i >= 0; i--)
+        {
+            var r = order[i];
+            if (!Passes(r) || !Pickable(r)) continue;
+            var h = Hit(r, p);
+            if (h == HitStrength.Solid) solid.Add(r); else if (h == HitStrength.Faint) faint.Add(r);
+        }
+        return (solid, faint);
+    }
+
+    enum HitStrength { None, Faint, Solid }
+
+    HitStrength Hit(StageRecord r, Point p)
+    {
+        var best = HitStrength.None;
+        var c = ScreenPos(r);
+        if (Math.Abs(p.X - c.X) <= 6 && Math.Abs(p.Y - c.Y) <= 6) return HitStrength.Solid;
+        var si = SpriteOf(r);
+        if (si != null)
+        {
+            if (Matrix3x2.Invert(SpriteMatrix(r, si), out var inv))
+            {
+                var l = Vector2.Transform(new Vector2(p.X, p.Y), inv);
+                int x = (int)MathF.Floor(l.X * si.Resolution), y = (int)MathF.Floor(l.Y * si.Resolution);
+                if (x >= 0 && y >= 0 && x < si.Surface.Width && y < si.Surface.Height)
+                {
+                    int cover = si.Surface.Coverage(x, y) * r.ColorA / 255;
+                    if (cover >= PickAlpha) return HitStrength.Solid;
+                    if (cover > 8) best = HitStrength.Faint;
+                }
+            }
+        }
+        if (ShowAreas && r.HasQuad && (r.Kind == 2 || r.Kind == 7 || r.Id == 1))
+        {
+            if (r.Id == 1) return best; // camera view area: only by its position marker
+            using var path = new GraphicsPath();
+            path.AddPolygon(QuadScreen(r));
+            if (path.IsVisible(p)) return HitStrength.Solid;
+        }
+        return best;
+    }
+
+    // ---------------------------------------------------------------- input
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        Focus();
+        mouseDown = lastMouse = e.Location;
+        if (Stage == null) return;
+        if (e.Button == MouseButtons.Middle || e.Button == MouseButtons.Right) { drag = Drag.Pan; return; }
+        if (e.Button != MouseButtons.Left) return;
+
+        Press(e.Location, (ModifierKeys & Keys.Control) != 0, (ModifierKeys & Keys.Alt) != 0);
+    }
+
+    /// <summary>Left button down. A plain press on anything already selected keeps the selection, even if it is covered.</summary>
+    public void Press(Point at, bool ctrl, bool alt)
+    {
+        mouseDown = at;
+        if (!ctrl && !alt)
+        {
+            int h = HandleHit(at);
+            if (h >= 0)
+            {
+                resizeHandle = h;
+                Snapshot(new[] { ResizeTarget()! });
+                drag = Drag.Resize;
+                return;
+            }
+            var hitPart = GizmoHit(at);
+            if (hitPart != GizmoPart.None)
+            {
+                (dragMode, dragPivot, dragAxis) = GizmoState()!.Value;
+                part = hitPart;
+                Snapshot(GizmoTargets().Where(r => dragMode == GizmoMode.Move || CanTransform(r)));
+                drag = Drag.Gizmo;
+                Invalidate();
+                return;
+            }
+        }
+        // plain: what is already selected is checked before everything else, then topmost. Ctrl: topmost.
+        // Alt: the next one down from what is selected. Faint pixels only count when nothing solid is there (Alt reaches both).
+        var (solid, faint) = HitsAt(at);
+        var hits = alt ? solid.Concat(faint).ToList() : solid.Count > 0 ? solid : faint;
+        int at0 = ctrl ? -1 : hits.FindIndex(Selection.Contains);
+        StageRecord? hit = hits.Count == 0 ? null : hits[alt ? (at0 + 1) % hits.Count : Math.Max(0, at0)];
+
+        if (hit == null)
+        {
+            if (!ctrl) Selection.Clear();
+            drag = Drag.Band; band = new Rectangle(at, Size.Empty);
+            SelectionChanged?.Invoke(); Invalidate();
+            return;
+        }
+        if (ctrl) { if (!Selection.Remove(hit)) Selection.Add(hit); }
+        else if (!Selection.Contains(hit) || alt) { Selection.Clear(); Selection.Add(hit); }
+        SelectionChanged?.Invoke();
+        drag = Drag.Move;
+        moveStart = Selection.Select(r => (r, r.X, r.Y)).ToList();
+        Invalidate();
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        CursorWorld?.Invoke(ToWorld(e.Location));
+        if (drag == Drag.Pan)
+        {
+            pan.X -= (e.X - lastMouse.X) / zoom; pan.Y -= (e.Y - lastMouse.Y) / zoom;
+            Invalidate();
+        }
+        else if (drag == Drag.None) Cursor = Stage != null && (HandleHit(e.Location) >= 0 || GizmoHit(e.Location) != GizmoPart.None) ? Cursors.Hand : Cursors.Default;
+        else DragTo(e.Location, (ModifierKeys & Keys.Shift) != 0, (ModifierKeys & Keys.Alt) != 0);
+        lastMouse = e.Location;
+    }
+
+    public void DragTo(Point e, bool shift, bool alt)
+    {
+        if (drag == Drag.Gizmo) { DragGizmo(e, shift); Invalidate(); }
+        else if (drag == Drag.Resize) { DragResize(e, shift, alt); Invalidate(); }
+        else if (drag == Drag.Move)
+        {
+            float dx = (e.X - mouseDown.X) / zoom, dy = (e.Y - mouseDown.Y) / zoom;
+            int sn = shift ? 1 : Math.Max(1, Snap);
+            int ix = (int)MathF.Round(dx / sn) * sn, iy = (int)MathF.Round(dy / sn) * sn;
+            foreach (var (r, x, y) in moveStart) { r.X = x + ix; r.Y = y + iy; }
+            Invalidate();
+        }
+        else if (drag == Drag.Band)
+        {
+            band = Rectangle.FromLTRB(Math.Min(mouseDown.X, e.X), Math.Min(mouseDown.Y, e.Y), Math.Max(mouseDown.X, e.X), Math.Max(mouseDown.Y, e.Y));
+            Invalidate();
+        }
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        bool click = e.Button == MouseButtons.Right && drag == Drag.Pan && Math.Abs(e.X - mouseDown.X) + Math.Abs(e.Y - mouseDown.Y) < 4;
+        Release();
+        if (click) MenuRequested?.Invoke(e.Location);
+    }
+
+    public void Release()
+    {
+        if (drag is Drag.Gizmo or Drag.Resize)
+        {
+            var changed = snapshot.Where(s => !s.Before.AsSpan().SequenceEqual(s.R.Data)).Select(s => (s.R, s.Before)).ToList();
+            string what = drag == Drag.Resize ? "Resize area" : dragMode.ToString() + (changed.Count > 1 ? $" {changed.Count} objects" : "");
+            drag = Drag.None; part = GizmoPart.None; snapshot = new();
+            if (changed.Count > 0) EditCommitted?.Invoke(changed, what);
+            Invalidate();
+            return;
+        }
+        if (drag == Drag.Move)
+        {
+            var moved = moveStart.Where(m => m.R.X != m.X || m.R.Y != m.Y).Select(m => (m.R, m.X, m.Y, m.R.X, m.R.Y)).ToList();
+            if (moved.Count > 0) MoveCommitted?.Invoke(moved);
+        }
+        else if (drag == Drag.Band && band.Width > 3 && band.Height > 3)
+        {
+            foreach (var r in order)
+                if (Passes(r) && Pickable(r) && band.Contains(Rectangle.Round(ScreenBounds(r)))) Selection.Add(r);
+            SelectionChanged?.Invoke();
+        }
+        drag = Drag.None;
+        Invalidate();
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        var before = ToWorld(e.Location);
+        zoom = Math.Clamp(zoom * (e.Delta > 0 ? 1.2f : 1 / 1.2f), 0.002f, 8f);
+        pan = new PointF(before.X - e.X / zoom, before.Y - e.Y / zoom);
+        Invalidate();
+    }
+
+    protected override bool IsInputKey(Keys k) => (k & Keys.KeyCode) is Keys.Left or Keys.Right or Keys.Up or Keys.Down || base.IsInputKey(k);
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.Escape && CancelDrag()) { e.Handled = true; return; }
+        if (drag != Drag.None) return;
+        if (Selection.Count == 0) return;
+        int step = Math.Max(1, Snap) * (e.Shift ? 8 : 1);
+        int dx = e.KeyCode switch { Keys.Left => -step, Keys.Right => step, _ => 0 };
+        int dy = e.KeyCode switch { Keys.Up => -step, Keys.Down => step, _ => 0 };
+        if (dx == 0 && dy == 0) return;
+        var moved = Selection.Select(r => (r, r.X, r.Y, r.X + dx, r.Y + dy)).ToList();
+        foreach (var m in moved) { m.r.X = m.Item4; m.r.Y = m.Item5; }
+        MoveCommitted?.Invoke(moved);
+        Invalidate();
+        e.Handled = true;
+    }
+
+    // ---------------------------------------------------------------- framing
+
+    public void FrameAll()
+    {
+        if (Stage == null || Stage.Records.Count == 0) return;
+        var rs = Stage.Records.Where(r => r.SpawnOnLoad && r.Id > 2).ToList();
+        if (rs.Count == 0) rs = Stage.Records;
+        FrameWorld(rs.Min(r => r.X) - 2000, rs.Min(r => r.Y) - 2000, rs.Max(r => r.X) + 2000, rs.Max(r => r.Y) + 2000);
+    }
+
+    public void FrameSelection()
+    {
+        if (Selection.Count == 0) return;
+        var at = Selection.Select(FocusOf).ToList();
+        FrameWorld(at.Min(p => p.X) - 1500, at.Min(p => p.Y) - 1500, at.Max(p => p.X) + 1500, at.Max(p => p.Y) + 1500);
+    }
+
+    public void SetView(float x, float y, float z) { zoom = z; CenterOn(x, y); }
+
+    public void CenterOn(float x, float y)
+    {
+        pan = new PointF(x - Width / 2f / zoom, y - Height / 2f / zoom);
+        Invalidate();
+    }
+
+    public PointF ViewCenterWorld => ToWorld(new Point(Width / 2, Height / 2));
+
+    void FrameWorld(float x0, float y0, float x1, float y1)
+    {
+        if (Width <= 0 || Height <= 0) return;
+        zoom = Math.Clamp(Math.Min(Width / (x1 - x0), Height / (y1 - y0)), 0.002f, 8f);
+        CenterOn((x0 + x1) / 2, (y0 + y1) / 2);
+    }
+}

@@ -1,0 +1,481 @@
+{
+  "Prefabs": [
+    {
+      "Name": "DreamPower",
+      "Category": "Pickups",
+      "Note": "count = how much it is worth.",
+      "Records": [
+        "WxbHwJDOAMSZxgaGBgwMe9ml/v+qZ2DgAooxAjErAwSAaGYG4gFMXwoSRgFMaHxGRkZ0Jf+BAM4RAAswMLgUpSbmBuSXpxYxDAhIzi/NKyFa9Qd7hlEwCkbBKBgFo2AUjIJRMApGwYgFAA=="
+      ]
+    },
+    {
+      "Name": "DreamPower x5",
+      "Category": "Pickups",
+      "Note": "count = how much it is worth.",
+      "Records": [
+        "K2RiYIgH4vRMYwNDAwaGvexS/3/VMzBwMTAwMAIxKwMEgGhmBuIBTF8KEkYBTGh8RkZGdCX/gQDOEQALMDC4FKUm5gbkl6cWMQwISM4vzSshWrWIA8MoGAWjYBSMglEwCkbBKBgFo2DEAgA="
+      ]
+    },
+    {
+      "Name": "Goal",
+      "Category": "Pickups",
+      "Note": "",
+      "Records": [
+        "C2FkYEhnYGAozTQ0MDVgYNjLLvX/Vz0DwwtmBgagFAMTAwSwAjEzA/FABEqnAPEqKEYBTGh8RkYMM/4DAZzDAhZgYHDPT8xhGAWjYBSMglEwCkbBKBgFo2AUjIIhAAA="
+      ]
+    },
+    {
+      "Name": "Enemy 000 - Yellow",
+      "Category": "Enemies",
+      "Note": "Walks: set moveX, moveNotes, waitNotes.",
+      "Records": [
+        "62JiYNBjZGBIzzQ0MDBgYNjLLvX/Vz0DAxcDAwMjFIMAKxAzMxAPmKB0ChJGASCD+dUREoyMyNaBwX8gQDEQxHXNS82tjAe7dUBAbn5ZagSJ6v3yS1KLiVL9wb48MbOEePUcDjmZaanEu+bDfoZRMApGwSgYBaNgFIyCUTAKRgHdAAA="
+      ]
+    },
+    {
+      "Name": "Enemy 001 - Red",
+      "Category": "Enemies",
+      "Note": "Floats. Set moveX / moveY to make it move.",
+      "Records": [
+        "4+NmYMhgYGBIzzQ0MDRgYNjLLvX/Vz0DAxdQjBGKQYAViJkZiAdMUDoFCaMAkGH86ggJRkawdYxISv4DAYqBIK5rXmpuZbyBgSHDwIDc/LLUCBLVR5Ko3i+/JLWYKNUf7MsTM0tIUZ+TmZZKvGs+7GcYBaNgFIyCUTAKRsEoGAWjYBSQDQA="
+      ]
+    },
+    {
+      "Name": "Enemy 002 - Cactus",
+      "Category": "Enemies",
+      "Note": "Set moveX to make it walk.",
+      "Records": [
+        "SxBmYDBgZGBIzzQ0MDJgYNjLLvX/Vz0DAxcDAwMjFIMAKxAzMxAPmKB0ChJGASCD+dUREoyMyNaBwX8gQDEQxHXNS82tjDcwMGIYGJCbX5YaQaJ6v/yS1GKiVH+wL0/MLCFFfU5mWirxrvmwn2EUjIJRMApGwSgYBaNgFIyCUUA3AAA="
+      ]
+    },
+    {
+      "Name": "Enemy 003 - Skull",
+      "Category": "Enemies",
+      "Note": "Set moveX / moveY to make it move.",
+      "Records": [
+        "u5DFyKDPyMCQnmloYGzAwLCXXer/r3oGBi4GBgZGKAYBViBmZiAeMEHpFCSMAkAG86sjJBgZka0Dg/9AgGLgfSDXNS81tzLewMCYYWBAbn5ZagSJ6iNJVO+XX5JaTJTqD/bliZklpKjPyUxLJd41H/YzjIJRMApGwSgYBaNgFIyCUTAKyAYA"
+      ]
+    },
+    {
+      "Name": "Enemy 004 - Umbrella",
+      "Category": "Enemies",
+      "Note": "maxY = how far it travels.",
+      "Records": [
+        "azJnYDjFwMCQnmloYGLAwLCXXer/r3oGBi6gGCMUgwArEDMzEA9g+lKQMIYCfnWEBCMjsnVg8B8I4MqZgMRHINc1LzW3Mt7AwIRhYEBuYkUk8aonOOTml6X65ZekFhOlXsChPDGzhHj1H+xzMtNSiXfPh/0Mo2AUjIJRMApGwSgYBaNgFIwCugEA"
+      ]
+    },
+    {
+      "Name": "Enemy 005 - Round chaser",
+      "Category": "Enemies",
+      "Note": "Chases the player. moveSpeed; life in notes (-1 = forever).",
+      "Records": [
+        "c5JgYPjJyMCQnmloYGrAwLCXXer/r3oGBi4GBgZGKAYBViBmZiAeMEHpFCSMAkCG8asjJBgZwdYxIin5DwQoBoK4rnmpuZXxBgamDAMDcvPLUoMLUlNTiFJd7pCTmZZKvOkSDgyjYBSMglEwCkbBKBgFo2AUjIJhAwA="
+      ]
+    },
+    {
+      "Name": "Enemy 006 - Square chaser",
+      "Category": "Enemies",
+      "Note": "Chases the player. moveSpeed; life in notes (-1 = forever).",
+      "Records": [
+        "e+LLwPCNkYEhPdPQwMyAgWEvu9T/X/UMDFwMDAyMUAwCrEDMzEA8YILSKUgYBYAM5ldHSDAyIlsHBv+BAMVAENc1LzW3Mt7AwIxhYEBufllqcEFqagpRqgsccjLTUok33cSBYRSMglEwCkbBKBgFo2AUjIJRMGwAAA=="
+      ]
+    },
+    {
+      "Name": "Enemy 007 - Yellow + Sensor (Move to world pos)",
+      "Category": "Enemies",
+      "Note": "Waits for its sensor area, then moves to the set world pos",
+      "Records": [
+        "u8HHwPCdkYEhPdPQwNyAgWEvu9T/X/UMDFwMDAyMUAwCrEDMzEA8YILSKUgYBYAM5ldHSDAyIlsHBv+BAMVAENc1LzW3Mt7AwJxhYEBxal5xfpFnClGKnyxzyM0vSw3IL44gSr3EN5j6SKLUf7h8AKQ+uCA1lTgHRTowjIJRMApGwSgYBaNgFIyCUTAK6AYA",
+        "K+JmYPjOyMDAkGlsaGHAwLCXXer/r3oGMGBiQABWIAYpY3j1/3/D9///kaQYGjhgkhAazIeCFCSMApiQFID1MaKrYPj/H8keFiB+D+QGlySWpDpnJOalpwan5hXnFzHQF6Rn5uZmJmd7phCpviS/NDkD6OiiErDLCapPBnvNOb80r4QI0z/YM4yCUTAKRsEoGAWjYBSMglEwCgYtAAA="
+      ]
+    },
+    {
+      "Name": "Enemy 008 - Jumper",
+      "Category": "Enemies",
+      "Note": "maxY = jump height.",
+      "Records": [
+        "+ybMwDCRkYEhPdPQwMKAgWEvu9T/X/UMDFwMDAyMUAwCrEDMzEA84IfSKUgYBYAM5ldHSDAyIlsHBv+BAM5hAgswMLjmpeZWxhsYWDAMDMhNrIgkXnWBQ1ZpboFffklqMVHqP9iXJ2aWEK+ewSEnMy2VePd82M8wCkbBKBgFo2AUjIJRMApGwSigGwAA"
+      ]
+    },
+    {
+      "Name": "Enemy 010 - Red + Sensor (move to local pos)",
+      "Category": "Enemies",
+      "Note": "Waits for its sensor area, then moves to the set local pos",
+      "Records": [
+        "m8HBwPCVkYEhPdPQwNCAgWEvu9T/X/UMDFwMDAyMUAwCrEDMzEA8YILSKUgYBYAM5ldHSDAyIlsHBv+BAMXAj0Cua15qbmU82K0DAopT84rzizxTiFK8Z6FDbn5ZagQJ5oPURxKtuuUASH1wQWoqUQ5SqHFgGAWjYBSMglEwCkbBKBgFo2AU0A0AAA==",
+        "u8fBwPCVkYGBIdPQwNCAgWEvu9T/X/UMYMDEgACsQAxSxsDMwNDw7/9/BmTABJOE0kgaU5Awhh4GJAlGRnQVDP//I9nDAsQvgVz3zNzczORsl9Sc1JJU/7yQ/NLkDAY6gnSI/Z4uDKNgFIyCoQag5YdvYnZqEbT4oGteJqn8MFjoUJBfTLz7gOpzgR5zzi/NKyFKwwf7lNScxEq//JLU4tG0MQpGwbAqP4CApPIDCEbLj1EwCmgHAA=="
+      ]
+    },
+    {
+      "Name": "Enemy 010 - Yellow + Sensor (move to local pos)",
+      "Category": "Enemies",
+      "Note": "Waits for its sensor area, then moves to the set local pos",
+      "Records": [
+        "C2BlYDjDwMCQnmloYG7AwLCXXer/r3oGBi6gGCMUgwBQGQMzA/GACUqnIGEUADKYXx0hwciIbB0Y/AcCFANBXNe81NzKeANDA4aBAcWpecX5RZ4pRClesdshN78sNYIE80HqI4lW3QE2P7ggNZU4BxU4MIyCUTAKRsEoGAWjYBSMglEwCugGAA==",
+        "7czRCYAwDATQS6m4gy7R7uSPU+g4LuEGLuIK/sRWqqZuINyDg1wIWXpgQzLGEAOwtp0eEy4OryZF7sGjMsPsfOnFYFJx5iAT+V5Ak6fk/7uCiIiIiIjoN04="
+      ]
+    },
+    {
+      "Name": "Enemy 011 - Skull + Sensor (move to local pos)",
+      "Category": "Enemies",
+      "Note": "Waits for its sensor area.",
+      "Records": [
+        "28fFwPCVkYEhPdPQwNiAgWEvu9T/X/UMDEBhBkYoBgFWIGZmIB4wQekUIJ7z////FHQFIIP51SEKwHxGZOvAAKjtP4qBH4Fc17zU3Mp4A0NDhoEBxal5xflFnilEKZ6x3CE3vyw1ggTzQeojiVZdADY/uCA1lTgHJTgwjIJRMApGwSgYBaNgFIyCUTAK6AYA",
+        "7c3BCYAwDAXQ36B4cAOnqLiSF6ewi7mB63jxYLQRaXQD4T8IgeSHrC2wBQBTH4cILE2n+wwjKOqrcgyqmg5Vt0KSZ3n35A5HVy/iAnYXvon8qvypbAAiIiIiIqLfOAE="
+      ]
+    },
+    {
+      "Name": "Enemy 013 - Red (immortal)",
+      "Category": "Enemies",
+      "Note": "",
+      "Records": [
+        "U2diYIgH4vRMQwNDAwaGvexS/3/VMzBwMTAwMEIxCLACMTMD8QCmNwUJowCQYfzqCAlGRrCW/0AAUwJkwdkMTBABBte81NzKeANDY4ZRMApGwSgYBaNgFIyCUTAKRsEoGNwAAA=="
+      ]
+    },
+    {
+      "Name": "Baseball",
+      "Category": "Hazards",
+      "Note": "termNotes = lifetime in notes (-1 = forever). Rolls and floats on water.",
+      "Records": [
+        "K2JkYJgKxOmZxoYGBgwMe9ml/v+qZ2DgYmBgAArDASsQMzOQDlKA+AQUI5sH5rxghigA8xkZ0fX+BwIErwEkwMDglFhUlJrDMGCgJLUo1y+/JLWYKNUKDgyjYBSMglEwCkbBKBgFo2AUjIIRCwA="
+      ]
+    },
+    {
+      "Name": "Fire",
+      "Category": "Hazards",
+      "Note": "life in notes (-1 = forever).",
+      "Records": [
+        "m8HMwJDBwMCQnmlsYGHAwLCXXer/r3oGBi6gGCMDArACMTMD8YAJSqcgYRQAMlxAHYnPyIiu5D8QwDksYAEGBpfE3MT0VP+krNTkEoYBADmZaanEq/6wn2EUjIJRMApGwSgYBaNgFIyCUTBiAQA="
+      ]
+    },
+    {
+      "Name": "Fire geyser",
+      "Category": "Hazards",
+      "Note": "waitNotes / stickNotes / returnNotes.",
+      "Records": [
+        "Y+NkYEhnAOJMYwMzAwaGvexS/3/VMzDIAcUYGRCAFYiZGYgHML0pSBgDIEswMjKiS/8HAgSvASTAwBBckpmczTBwoDwxs8QvvyS1mDjlDsUg9xKvwaEotaS0KI9YDR/sGUbBKBgFo2AUjIJRMApGwSgYBYMWAAA="
+      ]
+    },
+    {
+      "Name": "Falling book",
+      "Category": "Hazards",
+      "Note": "termNotes = lifetime in notes (-1 = forever).",
+      "Records": [
+        "42JlYEhnAOJMY0MjAwaGvexS/3/VMzBwAcUYGRAAqIyBmYF4ANObgoQxFPyvR0gwMjKiK/kPBDpQUUYWIPH+PwODW2JOTmZeun9SVmpyCQP9QUlqUa5ffklqMVGqP+xnGAWjYBSMglEwCkbBKBgFo2AUjFgAAA=="
+      ]
+    },
+    {
+      "Name": "Falling girder",
+      "Category": "Hazards",
+      "Note": "termNotes = lifetime in notes (-1 = forever).",
+      "Records": [
+        "q/JjYPjGyMCQnmlsaGzAwLCXXer/r3oGBi4GBgagMBywAjEzA+kgBQmjAJDh/+sREoyMjOhK/gOBDlSUkQVIvP/PwOCWmJOTmZfun5SVmlzCQH9QklqU65dfklpMlOoP+xlGwSgYBaNgFIyCUTAKRsEoGAUjFgAA"
+      ]
+    },
+    {
+      "Name": "Damage area",
+      "Category": "Hazards",
+      "Note": "",
+      "Records": [
+        "0+FmYIhhYmBgyDQ0MDNgYNjLLvX/Vz0DGDAxIAArEDMyYAcNDEiSjFA+FKQgYRTAhMZnxDT9PxDAOSxgAQYGl8TcxPRU/7yQ/NLkDAb6gxSw/UQq7jjsUJBfnlpEtOmdDol56TmpRKv3c8gsdssvSk51IcVZo2AUjIJRMApGwSgYBaNgFIwC+gAA"
+      ]
+    },
+    {
+      "Name": "Death area",
+      "Category": "Hazards",
+      "Note": "",
+      "Records": [
+        "u8bNwJDBAASZxgYWBgwMe9ml/v+qZwADJgYEYEXjgwUYoTQMMDJggBQkjAKY0PiMmJr/AwGcwwIWYGBwScxNTE/1zwvJL03OYKA/SAHbT6TijsMOBfnlqUXEGu7Q75CYl55DrPEMDWEOmcVu+UXJqS7EOeuDPcMoGAUjGLikJpZkOBalJo4GxSgYBaNgFIyCUTAK6AQA"
+      ]
+    },
+    {
+      "Name": "Falling floor - rock spikes",
+      "Category": "Platforms",
+      "Note": "vibNotes = shake time, termNotes.",
+      "Records": [
+        "KxBnYIhlYmBIzzQysDRgYNjLLvX/Vz0DAxcDAwMjAwKwAjEzA+kgBQljgBdIJjIyYkj/BwI4hwUswMDglpiTk5mXHpycmJaWn5PCQG9Qlpnkl1+SWkykcoeS1KJcUjSMglEwCkbBKBgFo2AUjIJRMAqGDwAA"
+      ]
+    },
+    {
+      "Name": "Falling floor - Hanging crate",
+      "Category": "Platforms",
+      "Note": "vibNotes = shake time, termNotes.",
+      "Records": [
+        "e6LKwJDBwMCQnmlkaGDAwLCXXer/r3oGBi6gGCMDArACMTMD6SAFCWOAF0gmMjJiSP8HAjiHBSzAwOCWmJOTmZcenJyYlpafk8JAb1CWmeSXX5JaTJxqDoeS1KJcEjSMglEwCkbBKBgFo2AUjIJRMAqGEQAA"
+      ]
+    },
+    {
+      "Name": "Falling floor - Hanging crate (cheesy)",
+      "Category": "Platforms",
+      "Note": "vibNotes = shake time, termNotes.",
+      "Records": [
+        "i5NnYDBgZGBIzzQyNDJgYNjLLvX/Vz0DAxcDAwNQGA5YgZiZgXSQgoQxwAskExkZMaT/AwGcwwIWYGBwS8zJycxLD05OTEvLz0lhoDcoy0zyyy9JLSZSuUNJalEuKRpGwSgYBaNgFIyCUTAKRsEoGAXDBwAA"
+      ]
+    },
+		{
+      "Name": "Falling floor - Metal frame",
+      "Category": "Platforms",
+      "Note": "vibNotes = shake time, termNotes.",
+      "Records": [
+        "a+FgYPjGyMCQnmlkaGrAwLCXXer/r3oGBi4GBgagMBywAjEzA+kgBQljgBdIJjIyYkj/BwI4hwUswMDglpiTk5mXHpycmJaWn5PCQG9Qlpnkl1+SWkykcoeS1KJcUjSMglEwCkbBKBgFo2AUjIJRMAqGDwAA"
+      ]
+    },
+    {
+      "Name": "Falling floor - Old metal frame",
+      "Category": "Platforms",
+      "Note": "vibNotes = shake time, termNotes.",
+      "Records": [
+        "WyLAwDCNkYEhPdPI0NiAgWEvu9T/X/UMDFwMDAxAYThgBWJmBtJBChLGAC+QTGRkxJD+DwRwDgtYgIHBLTEnJzMvPTg5MS0tPyeFgd6gLDPJL78ktZg41RwOJalFuSRoGAWjYBSMglEwCkbBKBgFo2AUDCMAAA=="
+      ]
+    },
+    {
+      "Name": "Falling floor - Earth block",
+      "Category": "Platforms",
+      "Note": "vibNotes = shake time, termNotes.",
+      "Records": [
+        "W8DPwDCZkYEhPdPI0MSAgWEvu9T/X/UMDFwMDAxAYThgBWJmBtJBChLGAC+QTGRkxJD+DwRwDgtYgIHBLTEnJzMvPTg5MS0tPyeFgd6gLDPJL78ktZhI5Q4lqUW5pGgYBaNgFIyCUTAKRsEoGAWjYBQMHwAA"
+      ]
+    },
+    {
+      "Name": "Moving floor - Vine",
+      "Category": "Platforms",
+      "Note": "moveX / moveY = distance, moveNotes = duration.",
+      "Records": [
+        "28LFwDCJkYEhPdPI0NyAgWEvu9T/X/UMDEBhBqAwHLACMTMD6SAFCaMAFjQ+IyMjupL/QICiHsT1zS9LdcvJzy9iGBiQC7Q/gmjVExxA6iNJNN8vvyS1mCjVAg7liZklxKtncGAYBaNgFIyCUTAKRsEoGAWjYBTQDQAA"
+      ]
+    },
+    {
+      "Name": "Moving floor - Hook",
+      "Category": "Platforms",
+      "Note": "moveX / moveY = distance, moveNotes = duration.",
+      "Records": [
+        "K2BmYPjByMCQnmlkaGHAwLCXXer/r3oGBi4GBgagMBywAjEzA+kgBQmjABY0PiMjI7qS/0CAoh7E9c0vS3XLyc8vYhgYkAu0P4JE9ZFEqy44AFLvl1+SWkycBofyxMwS4tVzODCMglEwCkbBKBgFo2AUjIJRMAroBgA="
+      ]
+    },
+    {
+      "Name": "Moving floor - Hanging slab",
+      "Category": "Platforms",
+      "Note": "moveX / moveY = distance, moveNotes = duration.",
+      "Records": [
+        "+8XAwKDLyMCQnmlkYGzAwLCXXer/r3oGBi6gOFAYDliBmJmBdJCChFEACxqfkZERXcl/IEBRD+L65peluuXk5xcxDAzIBdofQbTqCQ4g9ZEkmu+XX5JaTJRqAYfyxMwS4tUzODCMglEwCkbBKBgFo2AUjIJRMAroBgA="
+      ]
+    },
+    {
+      "Name": "Step-on floor - Hook",
+      "Category": "Platforms",
+      "Note": "Moves when stood on.",
+      "Records": [
+        "c2FiYPjByMCQnmlkaGHAwLCXXer/r3oGBi4GBgagMBywAjEzA+kgBQmjABY0PiMjI7qS/0CAoh7E9c0vS3XLyc8vCi5JLfDPY6A3yAXaH0G06gkOIPWRJJrvl1+SWkyUahWH8sTMEuLVj4JRMApGwSgYBaNgFIyCUTAK6AkA"
+      ]
+    },
+    {
+      "Name": "Step-on floor - Hanging slab (cheesy)",
+      "Category": "Platforms",
+      "Note": "Moves when stood on.",
+      "Records": [
+        "q3NgYNBjZGBIzzQyMDFgYNjLLvX/Vz0DAxcDAwNQGA5YgZiZgXSQgoRRAAsan5GREV3JfyCAcxTAAgwMvvllqW45+flFwSWpBf55DPQGuUD7I0hUH0m06lkHQOr98ktSi4lSr+JQnphZQrx6AQeGUTAKRsEoGAWjYBSMglEwCkYB3QAA"
+      ]
+    },
+    {
+      "Name": "Step-on floor - Rock",
+      "Category": "Platforms",
+      "Note": "Moves when stood on.",
+      "Records": [
+        "82JjYIhjYmBIzzQyMDJgYNjLLvX/Vz0DAxcDAwMjAwKwAjEzA+kgBQmjABY0PiMjI7qS/0CAov49kOubX5bqlpOfXxRcklrgn8dAb5ALtD+CRPWRRKvedACk3i+/JLWYKPUWDuWJmSXEq1dxYBgFo2AUjIJRMApGwSgYBaNgFNANAAA="
+      ]
+    },
+    {
+      "Name": "Sinking lamp",
+      "Category": "Platforms",
+      "Note": "Set gimmickID to its partner lamp.",
+      "Records": [
+        "+6HKwJDBwMCQnmlkYGbAwLCXXer/r3oGBi6gGCMDArACMTMD8QCmNwUJYwBkCUZGDOn/QADnsIAFGBiCM/OyM/PS3XLy84uCGOgP0jNzczOTsz1diFSfm1+WGkm06S0OIPV++SWpxcRpcGAYBaNgFIyCUTAKRsEoGAWjYBQMWgAA"
+      ]
+    },
+    {
+      "Name": "On/off platform",
+      "Category": "Platforms",
+      "Note": "onNotes / offNotes; initState.",
+      "Records": [
+        "q8lkZNBnZGBIzzQyMDdgYNjLLvX/Vz0DAxcDAwNQGA5YgZiZgXgA05sCxNOgGAWwoGtgZERX8h8I4BwBsAADg3+ef1qae1F+aV4Kw0CA/Dy//JLUYiJVCzjkp6WRoEHAITMvsyS4JLEklWEUjIJRMApGwSgYBaNgFIyCUTDUAQA="
+      ]
+    },
+    {
+      "Name": "Conveyor",
+      "Category": "Platforms",
+      "Note": "moveSpeed; negative = left.",
+      "Records": [
+        "e6LPwKDLyMCQnmlsYGnAwLCXXer/r3oGBi4GBgagMBywAjEzAx7w5///5////wfRMCGQ/hQkjBcwMjKiC/3/jzCLgQUswMDgnJ9XllqZX8QwQCA3vyw1uCA1NYUo1QkHGEbBKBgFo2AUjIJRMApGwSgYBSMWAAA="
+      ]
+    },
+    {
+      "Name": "Breakable floor",
+      "Category": "Platforms",
+      "Note": "",
+      "Records": [
+        "u8DEwMCvzsCQnmlkYGjAwLCXXer/r3oGBi4GBgZGBgRgBWJmBtJBChLGCxgZESQU/AcCOIcFLMDA4FSUmpjtlpOfX8QwICA3sSAsMac01TOFGNUf9jOMglEwCkbBKBgFo2AUjIJRMApGLAAA"
+      ]
+    },
+    {
+      "Name": "Floating plank",
+      "Category": "Platforms",
+      "Note": "",
+      "Records": [
+        "i2JlYDjJwMCQnmlkaGjAwLCXXer/r3oGBi6gGCMDAgCVMTAzEA9gelOQMIYCAXWEBCMjI7qS/0AA57CABRgY3HLyE0v8k7JSk0sYRsEoGAWjYBSMglEwCkbBKBgFo2AwAwA="
+      ]
+    },
+    {
+      "Name": "Door - Pipe",
+      "Category": "Platforms",
+      "Note": "",
+      "Records": [
+        "e8LEwHCKgYEhPdPYwMSAgWEvu9T/X/UMDNxAMUYGBGAFYmYG4gFMbwoSxq+BkRFd6D8QwDksYAEGBpf8/CKGUTAKRsEoGAWjYBSMglEwCkbBKBgCAAA="
+      ]
+    },
+    {
+      "Name": "Door - Stone pillar",
+      "Category": "Platforms",
+      "Note": "",
+      "Records": [
+        "k0thYDjLwMCQnmlsYGrAwLCXXer/r3oGBm6gGCMDArACMTMD8QCmNwUJ49fAyIgu9B8I4BwWsAADg0t+fhHDKBgFo2AUjIJRMApGwSgYBaNgFAwBAAA="
+      ]
+    },
+    {
+      "Name": "Wind - Lift (infinite jump)",
+      "Category": "Wind and water",
+      "Note": "",
+      "Records": [
+        "6xNnYJjIyMCQnmlsaGHAwLCXXer/r3oGBi4GBgagMBywAjEzA+kgBQmjACY0PiMjht7/QADnKIAFGBjCM/NSnHLyyxkGCBQXpKamEKvYod4BrD6CePPz8ktSi4lW/WF/YnJJZlkq0ertM/PSMvMyS1K9SnMLiFHPMApGwSgYBaNgFIyCUTAKRsEoIBsAAA=="
+      ]
+    },
+    {
+      "Name": "Wind - Push",
+      "Category": "Wind and water",
+      "Note": "speedX sets the push; negative = left.",
+      "Records": [
+        "UxJgYJjIyMCQnmlsaGHAwLCXXer/r3oGBg0GBgagMBywAjEzA+kgBQmjACY0PiMjht7/QADnKIAFGBjCM/NSnHLyyxkGCBQXpKamkKo+gljVBQ55+SWpxUSb/mF/YnJJZlkq0ertM/PSMvMyS1K9SnMLGEbBKBgFo2AUjIJRMApGwSgYBTQFAA=="
+      ]
+    },
+    {
+      "Name": "Water - Rise and fall",
+      "Category": "Wind and water",
+      "Note": "",
+      "Records": [
+        "62JiYDjFwMCQnmlsbGDAwLCXXer/r3oGhh6gGCMQszBAACsQMzMQD7igdAoSRgFMaHxGRgwz/gMBnMMBFmBgCE8sSS2KDy1wyS/PYxgAEFoQnphZ4pdfklpMjHKH0AKi1QKBAFB9WGJOaSqR6gscQOFAgovA6ol3kYADwygYBaNgFIyCUTAKRsEoGAWjgGwAAA=="
+      ]
+    },
+    {
+      "Name": "Water - Switched",
+      "Category": "Wind and water",
+      "Note": "",
+      "Records": [
+        "eyfNwPCVkYEhPdPY2MCAgWEvu9T/X/UMDD0MDAxAYQYWBghgBWJmBuIBF5ROQcIogAmNz8iIYcZ/IIBzOMACDAzhiSWpRfHB5ZklyRkMAwB888tS/fJLUouJUq3hEFoQlphTmkqk6QsOMIyCUTAKRsEoGAWjYBSMglEwCoYNAAA="
+      ]
+    },
+    {
+      "Name": "Water control area",
+      "Category": "Wind and water",
+      "Note": "Set waterId to the water it controls.",
+      "Records": [
+        "eyLIwDCNkYGBIdPAwMSAgWEvu9T/X/UMYMDEgACsaHwUwALEjFA2I5QPBSlIGAWgG8bIiGHsfyCAcwTAAgwM4YklqUXO+XklRfk5DAMAykH2e6YQrT43vyzVL78ktZgo1WEOpQVhiTmlqUSavusAwygYBaNgFIyCUTAKRsEoGAWjYNACAA=="
+      ]
+    },
+    {
+      "Name": "Camera offset area",
+      "Category": "Areas",
+      "Note": "posX / posY / zoom while the player is inside.",
+      "Records": [
+        "0+JlYNBjZGBgyDQ0sDBgYNjLLvX/Vz0DGDAxIAArEDMy4ABcQJwCZadA+UjcFCRpOGBC4zNimv4fCOAcFrAAA4NzYm5qUWJwaol/WlpxagkDvUFBfnEEieojSVFflZ+fS7Rig4UOaUXAACFWfUOYQ2JycmpOalBiCQFNZ8+AwBt7iPrgktQCYiwQcGAYBaNgFIyCUTAKRsEoGAWjYBTAAQA="
+      ]
+    },
+    {
+      "Name": "Camera shake area",
+      "Category": "Areas",
+      "Note": "",
+      "Records": [
+        "+zWbgSGKiYGBIdPYwMKAgWEvu9T/X/UMYMDEgACsQMzIgANwIUkyQvlQkIKEUQATkgKwPkzT/wMBnMMCxC+BXOfE3NSixMDSxOxUhoEAFSSpNnGoJFF9FYnuSSsCBgjRqgUckvNL80pIUJ+ZV5afnepMpK4P9gyjYBSMglEwCkbBKBgFo2AUjAI4AAA="
+      ]
+    },
+    {
+      "Name": "Respawner",
+      "Category": "Areas",
+      "Note": "Set gimmickID (what to create) and posID (where).",
+      "Records": [
+        "+9TKwJDBAASZhgaGBgwMe9ml/v+qZwADJgYEYAViRgbsoIEBSZIRyoeCFCSMApiQFID1YZr+HwjgHBawAAODe2ZubmZydlBqWWZZYo6nCwOdQTrEfqItLsgvJsmRRRCPOeeX5pUQVv1hf0pqTmIl0aYrODCMglEwCkbBKBgFo2AUjIJRMAroBgA="
+      ]
+    },
+    {
+      "Name": "Spawn on touch",
+      "Category": "Areas",
+      "Note": "Set gimmickID (what to create) and posID (where).",
+      "Records": [
+        "s2FlYDjNAASZxgYWBgwMe9ml/v+qZwADJgYEACpjYGTAAbiQJBmhfChIQcIogAmNz4hp+n8ggHNYgPg9kOuemZubmZztm5idWuSfF5Jfmpzh6cJAP5AOsZ9oOwvyi0lyXy7QY875pXklRKn+YJ+SmpNY6ZdfklrMMApGwSgYBaNgFIyCUTAKRsEoGGQAAA=="
+      ]
+    },
+    {
+      "Name": "Delete on touch",
+      "Category": "Areas",
+      "Note": "Set gimmickID to the object to remove.",
+      "Records": [
+        "q2phZDBgZGBgyDQ2sDBgYNjLLvX/Vz0DGDAxIAArEDMyYAcNDEiSjFA+FKQgYRTAhMZnxDT9PxDAOSxA/BDIdc/Mzc1MznZJzUktSfXPC8kvTc5goCNIh9jv6cIwCkbBKBgFo2AUjIJRMApGwSgYBfgBAA=="
+      ]
+    },
+    {
+      "Name": "State change sensor",
+      "Category": "Areas",
+      "Note": "Set gimmickId to the target object.",
+      "Records": [
+        "+8HEwHCGAQgyjQ1MDBgY9rJL/f9VzwAGTAwIwArEjAw4AAeSJCOUDwUpSBgFMCEpAOvDNP0/EMA5LED8HsgNLkksSXXOSMxLTw1OzSvOL2KgL0jPzM3NTM72TCFSfUl+aXIG0NFFJWCXE1LukAz2mnN+aV4JEaZ/sGcYBaNgFIyCUTAKRsEoGAWjYBQMWgAA"
+      ]
+    },
+    {
+      "Name": "Skate area",
+      "Category": "Areas",
+      "Note": "",
+      "Records": [
+        "c+JkYDjJAASZxgaGBgwMe9ml/v+qZwADJgYEYAViRgYcgANJkhHKh4IUJIwCmND4jJim/wcCOIcFiN8DucHZiSWp/nkh+aXJGQwDAEoqC1JJUO6QklmUmlySmZ/HMApGwSgYBaNgFIyCUTAKRsEoGGkAAA=="
+      ]
+    },
+    {
+      "Name": "Cutscene on touch",
+      "Category": "Areas",
+      "Note": "Set demoId.",
+      "Records": [
+        "M8hiZEhlAIJMEwMDUwaGvexS/3/VM4ABEwMCsKLxGRiB+M///2A2iGZkwApSkDAKYEJSADYP04D//6HmgwALWICBwTkxJ8clNTffPy8kvzQ5g4HeIAVot2cKcWovrPjhwDAKRsEoGAWjYBSMglEwCkbBKBixAAA="
+      ]
+    },
+    {
+      "Name": "Set action stage",
+      "Category": "Areas",
+      "Note": "",
+      "Records": [
+        "m8bAwHAGiBkyDQ1MDRgY9rJL/f9VzwAGTEDMDGEysAIxIwMa4EBiM0L5aIpSkDAKYELjM2KYzvAfCOAcFrAAA0Nwaoljcklmfl5wSWJ6KsMoGAWjYBSMglEwCkbBKBgFo2AUDFoAAA=="
+      ]
+    },
+    {
+      "Name": "Solid area",
+      "Category": "Areas",
+      "Note": "Plain area with no script.",
+      "Records": [
+        "c+JkYDjNAASZxgYWBgwMe9ml/v+qZwADJgYEYAViRgYcgBFJMROqwhQkjBXAJBgxTf8PBHAOC1iAYRSMglEwCkbBKBgFo2AUjIJRMAqGDAAA"
+      ]
+    },
+    {
+      "Name": "One-way area",
+      "Category": "Areas",
+      "Note": "Plain area with no script.",
+      "Records": [
+        "7cy7DYAwDEXRl4jPDkzhgnmoaJiCyRiLhiZEabCF6CnukV5h6crLIJ1J0mY2m3SMU7l2NVmPvi7pQ3JxjuHqFnQuaD/e30sVencCAAAAwO/d"
+      ]
+    },
+    {
+      "Name": "Sensor area",
+      "Category": "Areas",
+      "Note": "Plain area with no script.",
+      "Records": [
+        "7cyxCYBAEETR2UUxsAOrOLElE6uwMhsyNzE5jwv0DrEA4T+YYJdh9l46TNIyhilIWzfEc1XmerQppg9WlL0uzkUqXhTyxns9JvfR5IcAAAAA4Dcu"
+      ]
+    }
+  ],
+  "Hidden": []
+}
