@@ -15,7 +15,7 @@ public sealed class AnimePicker : Form
     readonly TreeView tree = new() { Dock = DockStyle.Fill, HideSelection = false };
     readonly ListView grid = new() { Dock = DockStyle.Fill, View = View.LargeIcon, MultiSelect = false, HideSelection = false };
     readonly ImageList images = new() { ImageSize = new Size(Thumb, Thumb), ColorDepth = ColorDepth.Depth32Bit };
-    readonly PictureBox preview = new() { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.FromArgb(40, 40, 48) };
+    readonly AnimePreview preview;
     readonly Label info = new() { Dock = DockStyle.Bottom, Height = 22, TextAlign = ContentAlignment.MiddleLeft };
     readonly System.Windows.Forms.Timer poll = new() { Interval = 200 };
     string? currentAnime;
@@ -28,6 +28,7 @@ public sealed class AnimePicker : Form
     public AnimePicker(AssetLibrary assets, SpriteCache sprites, string? anime, int seq)
     {
         this.assets = assets; this.sprites = sprites;
+        preview = new AnimePreview(assets) { Dock = DockStyle.Fill };
         Text = "Choose anime / sequence";
         Width = 1150; Height = 760; StartPosition = FormStartPosition.CenterParent;
         MinimizeBox = false; ShowIcon = false; ShowInTaskbar = false;
@@ -128,7 +129,7 @@ public sealed class AnimePicker : Form
             pendingSeqs.Remove(s);
             images.Images[seqToItem[s]] = img != null ? MakeThumb(img.Preview) : Placeholder("(none)");
             grid.Invalidate();
-            if (SelectedSeq == s && SelectedAnime == currentAnime) preview.Image = img?.Preview;
+            if (SelectedSeq == s && SelectedAnime == currentAnime) ShowInfo(img);
         }
     }
 
@@ -137,7 +138,15 @@ public sealed class AnimePicker : Form
         if (grid.SelectedItems.Count == 0 || currentAnime == null) return;
         SelectedAnime = currentAnime;
         SelectedSeq = (int)grid.SelectedItems[0].Tag!;
-        preview.Image = sprites.TryGet(currentAnime, SelectedSeq, out var img) ? img?.Preview : null;
+        preview.Show(currentAnime, SelectedSeq);
+        ShowInfo(sprites.TryGet(currentAnime, SelectedSeq, out var img) ? img : null);
+    }
+
+    /// <summary>For the headless screenshot.</summary>
+    public bool PreviewReady => preview.Ready;
+
+    void ShowInfo(SpriteImage? img)
+    {
         info.Text = $"  {SelectedAnime}  seq {SelectedSeq}" + (img != null ? $"   {img.Width:0}x{img.Height:0} units" : "");
     }
 

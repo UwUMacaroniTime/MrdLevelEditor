@@ -22,6 +22,8 @@ public sealed class Fad
     public List<Entry> Entries { get; } = new();
     public List<Entry> Textures { get; } = new();
     public List<Entry> Animes { get; } = new();
+    /// <summary>Resource IDs below this are entry indexes; from here up they are textures (the [5] unnamed animes have no ID).</summary>
+    public int IdBase { get; }
 
     public Fad(PsFs ps, string name)
     {
@@ -65,6 +67,7 @@ public sealed class Fad
             }
             else if (e.Type == 2 && e.Name.Length > 0) Animes.Add(e);
         }
+        IdBase = Entries.Count - Textures.Count - (int)h[5];
     }
 
     public byte[] Read(long off, int n)

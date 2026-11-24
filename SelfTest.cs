@@ -47,6 +47,7 @@ static class SelfTest
 
             failures += TestView(L);
             failures += TestPicking(L, new AssetLibrary());
+            failures += TestAnimation(L, new AssetLibrary(), outDir);
             failures += TestEditing(L, lib: new AssetLibrary(), outDir);
 
             // 2. texture decode vs Python-decoded cache
@@ -88,6 +89,70 @@ static class SelfTest
         L(failures == 0 ? "ALL OK" : $"{failures} FAILURE(S)");
         File.WriteAllText(Path.Combine(outDir, "selftest.log"), log.ToString());
         return failures == 0 ? 0 : 1;
+    }
+
+    /// <summary>Evaluate every sequence of every anime at several times, plus known values.</summary>
+    static int TestAnimation(Action<string> L, AssetLibrary lib, string outDir)
+    {
+        int bad = 0;
+        void Check(string what, bool ok) { L($"anime: {what}: {(ok ? "OK" : "FAIL")}"); if (!ok) bad++; }
+        static bool Near(float a, float b) => Math.Abs(a - b) < 0.001f;
+        Check("easing", Near(Anime.Ease(2, 0, .25f), .25f) && Near(Anime.Ease(3, 10, .5f), .75f) && Near(Anime.Ease(4, 10, .5f), .25f) && Anime.Ease(1, 0, .9f) == 0
+            && Near(Anime.Ease(5, 3, 0), 0) && Near(Anime.Ease(5, 3, 1), 1) && Near(Anime.Ease(6, 3, 0), 0) && Near(Anime.Ease(6, 3, 1), 1));
+        var intro = new Anime.Seq(0, 50, new Anime.Segment[] { new(10, 1, 0), new(30, 2, 0), new(50, 8, 0) });
+        Check("loop with intro", intro.Loop == (10, 30) && Near(intro.At(5), 5) && Near(intro.At(31), 11) && Near(intro.At(50), 10));
+        Check("one-shot holds", Near(new Anime.Seq(0, 20, new Anime.Segment[] { new(20, 8, 0) }).At(99), 20));
+        var sp = lib.GetAnime("gi3010")!;
+        Check("nested anime (gi3010:10 shows its seq 9000)", lib.Evaluate(sp, 10, 5).Count > 0);
+        float Tri(float t) { var m = lib.Evaluate(sp, 9000, t)[0].M; return m.M11; }
+        Check("it moves and loops", !Near(Tri(0), Tri(10)) && Near(Tri(3), Tri(23)));
+
+        // stills show the loop start: find a looping sequence with an intro whose size differs there
+        int intros = 0, moved = 0, wrong = 0;
+        foreach (var name in lib.AnimeNames)
+            foreach (var (id, q) in lib.GetAnime(name)?.Seqs ?? new())
+            {
+                if (q.Loop is not { Start: > 0 } l) continue;
+                intros++;
+                var shown = lib.Evaluate(lib.GetAnime(name)!, id, l.Start).Where(i => (i.MeshColors ?? i.Colors).Any(c => c.W > 0)).ToList();
+                var first = lib.Evaluate(lib.GetAnime(name)!, id, 0).Where(i => (i.MeshColors ?? i.Colors).Any(c => c.W > 0)).ToList();
+                if (!AssetLibrary.Bounds(shown, out var lo, out var hi)) continue;
+                if (AssetLibrary.Bounds(first, out var lo0, out _) && Near(lo.X, lo0.X) && Near(lo.Y, lo0.Y)) continue;
+                if (moved++ >= 12) continue;
+                var still = lib.Render(name, id);
+                if (still == null || !Near(still.OriginX, -lo.X) || !Near(still.OriginY, -lo.Y)) wrong++;
+            }
+        Check($"stills show the loop start ({intros} loops with an intro, {moved} look different there)", moved > 0 && wrong == 0);
+        int seqs = 0, moving = 0, empty = 0, wild = 0, missing = 0; var report = new List<string>();
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        foreach (var name in lib.AnimeNames.OrderBy(n => n))
+        {
+            var a = lib.GetAnime(name);
+            if (a == null) { Check($"{name} parses", false); continue; }
+            foreach (var (id, q) in a.Seqs)
+            {
+                seqs++;
+                string? first = null; bool changes = false, any = false;
+                foreach (var t in new[] { 0f, q.Length * .3f, q.Length * .7f, q.Length + 7.5f, 500f })
+                {
+                    var items = lib.Evaluate(a, id, t);
+                    if (AssetLibrary.Bounds(items, out var lo, out var hi))
+                    {
+                        any = true;
+                        if (hi.X - lo.X > 20000 || hi.Y - lo.Y > 20000) { wild++; report.Add($"large {name}:{id} t={t}: {hi.X - lo.X:0} x {hi.Y - lo.Y:0}"); }
+                        if (items.Any(i => !float.IsFinite(i.M.M11 + i.M.M12 + i.M.M31 + i.M.M32))) { missing++; report.Add($"bad number {name}:{id} t={t}"); }
+                    }
+                    var key = string.Join(";", items.Select(i => $"{i.Texture} {i.M} {i.Src} {i.Colors[0]} {i.MeshPoints?[0]}"));
+                    if (first == null) first = key; else changes |= key != first;
+                }
+                if (changes) moving++;
+                if (!any) { empty++; report.Add($"empty {name}:{id}"); }
+            }
+        }
+        File.WriteAllLines(Path.Combine(outDir, "anime_survey.txt"), report);
+        L($"anime: {seqs} sequences, {moving} animated, {empty} draw nothing, {wild} samples over 20000 units, {sw.ElapsedMilliseconds} ms");
+        Check("all numbers finite", missing == 0);
+        return bad;
     }
 
     /// <summary>Parallax maths and click selection on synthetic records.</summary>
@@ -290,8 +355,8 @@ static class SelfTest
 
         // prefabs
         var shipped = new PrefabLibrary(AppContext.BaseDirectory);
-        var shippedDefaults = Path.Combine(AppContext.BaseDirectory, "default_prefabs.json");
-        Check($"default prefabs load ({shipped.All.Count()})", File.Exists(shippedDefaults) && shipped.All.Count() > 40);
+        // the defaults are embedded in the exe
+        Check($"default prefabs load ({shipped.All.Count()})", shipped.All.Count() > 40);
         var target = new StageFile(); target.Records.Add(StageRecord.NewBlank(3, 501));
         foreach (var p in shipped.All)
         {
@@ -308,7 +373,6 @@ static class SelfTest
         var dir = Path.Combine(outDir, "prefablib");
         if (Directory.Exists(dir)) Directory.Delete(dir, true);
         Directory.CreateDirectory(dir);
-        File.Copy(shippedDefaults, Path.Combine(dir, "default_prefabs.json"));
         var pl = new PrefabLibrary(dir);
         int n = pl.All.Count();
         a.X = 500;

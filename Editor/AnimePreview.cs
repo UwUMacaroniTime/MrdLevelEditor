@@ -1,0 +1,204 @@
+using System.Diagnostics;
+using System.Drawing.Imaging;
+using System.Numerics;
+using System.Runtime.InteropServices;
+using MrdLevelEditor.Formats;
+
+namespace MrdLevelEditor.Editor;
+
+/// <summary>Plays one sequence at the game's 60 frames per second. Frames are composed on a background thread.</summary>
+public sealed class AnimePreview : UserControl
+{
+    sealed class Canvas : Control
+    {
+        public Canvas() { DoubleBuffered = true; ResizeRedraw = true; }
+    }
+
+    /// <summary>Everything the background thread needs for one sequence; replaced, never edited, when the selection changes.</summary>
+    sealed class Clip
+    {
+        public required Anime Anime; public required int Seq; public required Anime.Seq Info;
+        public bool Measured, Empty, Effects;
+        public Vector2 Min, Max;
+    }
+
+    const float Fps = 60, Hold = 30;       // one-shot sequences pause on the last frame before replaying
+    readonly AssetLibrary assets;
+    readonly Canvas canvas = new() { Dock = DockStyle.Fill, BackColor = SpriteImage.PreviewBack };
+    readonly Button play = new() { Dock = DockStyle.Left, Width = 64 };
+    readonly Button restart = new() { Dock = DockStyle.Left, Width = 64, Text = "Restart" };
+    readonly TrackBar bar = new() { Dock = DockStyle.Fill, TickStyle = TickStyle.None, AutoSize = false };
+    readonly Label status = new() { Dock = DockStyle.Bottom, Height = 38, Padding = new Padding(4, 2, 4, 2) };
+    readonly System.Windows.Forms.Timer timer = new() { Interval = 15 };
+    readonly Stopwatch clock = new();
+    Clip? clip;
+    Bitmap? frame;
+    Vector2 origin;
+    bool rendering, dirty, playing = true, settingBar;
+    float raw;
+
+    public AnimePreview(AssetLibrary assets)
+    {
+        this.assets = assets;
+        var controls = new Panel { Dock = DockStyle.Bottom, Height = 30 };
+        controls.Controls.Add(bar); controls.Controls.Add(restart); controls.Controls.Add(play);
+        Controls.Add(canvas); Controls.Add(controls); Controls.Add(status);
+        canvas.Paint += (_, e) => PaintFrame(e.Graphics);
+        canvas.Resize += (_, _) => dirty = true;
+        play.Click += (_, _) => SetPlaying(!playing);
+        restart.Click += (_, _) => { raw = 0; clock.Restart(); dirty = true; SetPlaying(true); };
+        bar.ValueChanged += (_, _) =>
+        {
+            if (settingBar) return;
+            SetPlaying(false);
+            raw = bar.Value; dirty = true;
+        };
+        timer.Tick += (_, _) => Step();
+        SetPlaying(true);
+        timer.Start();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) { timer.Dispose(); frame?.Dispose(); frame = null; clip = null; }
+        base.Dispose(disposing);
+    }
+
+    /// <summary>True once a frame of the current sequence is on screen (or it has nothing to draw).</summary>
+    public bool Ready => clip == null || clip.Empty || frame != null;
+
+    public void Show(string? anime, int seq)
+    {
+        var a = anime == null ? null : assets.GetAnime(anime);
+        frame?.Dispose(); frame = null;
+        clip = a != null && a.Seqs.TryGetValue(seq, out var info) ? new Clip { Anime = a, Seq = seq, Info = info } : null;
+        raw = 0; clock.Restart(); dirty = true;
+        int len = clip?.Info.Length ?? 0;
+        settingBar = true;
+        bar.Value = 0; bar.Maximum = Math.Max(1, len); bar.Enabled = len > 0;
+        settingBar = false;
+        SetPlaying(true);
+        status.Text = "";
+        canvas.Invalidate();
+    }
+
+    void SetPlaying(bool on)
+    {
+        playing = on;
+        play.Text = on ? "Pause" : "Play";
+        clock.Restart();
+    }
+
+    void Step()
+    {
+        if (clip is not { } c || !Visible) { clock.Restart(); return; }
+        if (playing)
+        {
+            raw += (float)clock.Elapsed.TotalSeconds * Fps;
+            clock.Restart();
+            // a sequence that ends is played again; a loop, or a still pose with moving parts, just carries on
+            if (c.Info.Loop == null && c.Info.Length > 0 && raw > c.Info.Length + Hold) raw = 0;
+            dirty = true;
+        }
+        if (dirty) UpdateStatus(c);
+        if (rendering || !dirty || canvas.Width < 8 || canvas.Height < 8) return;
+        dirty = false; rendering = true;
+        float at = raw; int w = canvas.Width, h = canvas.Height;
+        Task.Run(() => Compose(c, at, w, h)).ContinueWith(t =>
+        {
+            void Done()
+            {
+                rendering = false;
+                var bmp = t.Status == TaskStatus.RanToCompletion ? t.Result.Image : null;
+                if (IsDisposed || clip != c) { bmp?.Dispose(); return; }
+                frame?.Dispose(); frame = bmp;
+                if (bmp != null) origin = t.Result.Origin;
+                else if (t.IsFaulted) c.Empty = true;
+                canvas.Invalidate();
+            }
+            try { BeginInvoke(Done); }
+            catch (InvalidOperationException) { if (t.Status == TaskStatus.RanToCompletion) t.Result.Image?.Dispose(); }   // window closed meanwhile
+        }, TaskScheduler.Default);
+    }
+
+    void UpdateStatus(Clip c)
+    {
+        float now = c.Info.At(raw);
+        int len = c.Info.Length;
+        settingBar = true;
+        bar.Value = Math.Clamp((int)now, 0, bar.Maximum);
+        settingBar = false;
+        var s = len == 0 ? "Still pose" : $"Frame {(int)now} / {len}  ({len / Fps:0.00} s)";
+        if (c.Info.Loop is { } l) s += l.Start > 0 || l.End < len ? $", loops {l.Start}-{l.End}" : ", loops";
+        else if (len > 0) s += ", plays once";
+        if (c.Effects) s += "\nParticle effects are not shown.";
+        if (status.Text != s) status.Text = s;
+    }
+
+    (Bitmap? Image, Vector2 Origin) Compose(Clip c, float at, int w, int h)
+    {
+        if (!c.Measured) Measure(c);
+        if (c.Empty) return (null, default);
+        var size = c.Max - c.Min;
+        float k = Math.Min(2f, Math.Min((w - 12) / size.X, (h - 12) / size.Y));
+        var centre = new Vector2(w, h) / 2 - (c.Min + c.Max) / 2 * k;
+        var buf = new byte[w * h * 4];
+        MemoryMarshal.Cast<byte, int>(buf).Fill(SpriteImage.PreviewBack.ToArgb());     // drawn on an opaque background, so every blend mode is right
+        assets.Draw(assets.Evaluate(c.Anime, c.Seq, at), Matrix3x2.CreateScale(k) * Matrix3x2.CreateTranslation(centre), buf, w, h);
+        var bmp = new Bitmap(w, h, PixelFormat.Format32bppRgb);
+        var d = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
+        for (int y = 0; y < h; y++) Marshal.Copy(buf, y * w * 4, d.Scan0 + y * d.Stride, w * 4);
+        bmp.UnlockBits(d);
+        return (bmp, centre);
+    }
+
+    /// <summary>The area the whole animation covers, so the view stays still while it plays.</summary>
+    void Measure(Clip c)
+    {
+        var min = new Vector2(float.MaxValue); var max = new Vector2(float.MinValue);
+        bool any = false;
+        float span = Math.Max(c.Info.Length, Fps);
+        for (int i = 0; i <= 48; i++)
+        {
+            var items = assets.Evaluate(c.Anime, c.Seq, span * i / 48).Where(x => (x.MeshColors ?? x.Colors).Any(q => q.W > 0.02f));
+            if (!AssetLibrary.Bounds(items, out var a, out var b)) continue;
+            min = Vector2.Min(min, a); max = Vector2.Max(max, b);
+            any = true;
+        }
+        c.Min = min; c.Max = max; c.Empty = !any;
+        c.Effects = assets.UsesEffects(c.Anime, c.Seq);
+        c.Measured = true;
+    }
+
+    void PaintFrame(Graphics g)
+    {
+        if (frame == null)
+        {
+            var text = clip == null ? "" : clip.Empty ? "This sequence draws nothing itself." : "loading...";
+            TextRenderer.DrawText(g, text, Font, canvas.ClientRectangle, Color.Gray, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            return;
+        }
+        g.DrawImageUnscaled(frame, 0, 0);
+        // the object's position
+        using var pen = new Pen(Color.FromArgb(150, 255, 255, 255));
+        g.DrawLine(pen, origin.X - 6, origin.Y, origin.X + 6, origin.Y);
+        g.DrawLine(pen, origin.X, origin.Y - 6, origin.X, origin.Y + 6);
+    }
+
+    /// <summary>Evenly spaced frames side by side (headless check).</summary>
+    public static Bitmap Sheet(AssetLibrary assets, string anime, int seq, int count, int cell)
+    {
+        using var p = new AnimePreview(assets);
+        p.Show(anime, seq);
+        var sheet = new Bitmap(cell * count, cell);
+        if (p.clip is not { } c) return sheet;
+        using var g = Graphics.FromImage(sheet);
+        float span = c.Info.Length > 0 ? c.Info.Length : Fps;
+        for (int i = 0; i < count; i++)
+        {
+            var (img, _) = p.Compose(c, span * i / count, cell, cell);
+            if (img != null) { g.DrawImageUnscaled(img, i * cell, 0); img.Dispose(); }
+        }
+        return sheet;
+    }
+}

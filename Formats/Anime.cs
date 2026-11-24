@@ -7,117 +7,161 @@ namespace MrdLevelEditor.Formats;
 
 /// <summary>
 /// Anime (FAD type-2 entry). Offsets are from blob start (first 0x20 bytes repeat the FAD entry).
-/// 0x28 u16 counts: n_seq, n_segment, n_node, n_sprite, ?, ?, n_tex.  0x34 u32 offsets: [1] seq, [2] segment,
-/// [3] node, [4] sprite, [7] tracks, [11] texture-ID list.
-/// Seq (0x10): u16 id, n_segments, first_segment, first_node, length, n_nodes.
-/// Node (0x20): c[8] name, i16 first_child, i16 next_sibling, i16 keyframe count (0 = root), pad, i16 first sprite.
-/// Sprite (0xa0): u32 global tex ID (0xffffffff none), f32 src x,y,w,h, pivot x,y, offset x,y, scale x,y, rot (radians);
-/// +0x40 4 x RGBA float corner colours, +0x84 u8 blend, +0x89/8a/8b stencil func/write/ref, +0x8d u8 wrap mode (0 clamp, 1 repeat).
-/// Rest pose: transforms inherit parent->child, sibling lists drawn last-to-first. Anime y points down.
+/// 0x28 u16 counts: n_seq, n_segment, n_node, n_key, ?, n_mesh, n_tex.  0x34 u32 offsets: [1] seq, [2] segment,
+/// [3] node, [4] keyframe, [7] mesh, [11] texture-ID list.
+/// Seq (0x10): u16 id, n_segments, first_segment, first_node, length in frames (60 per second), n_nodes.
+/// Segment (0x10): i32 frame, i32 type (1 loop start, 2 jump back to loop start, 4 pause, 8 end, 16 marker), u16 loop count, u16 jump target.
+/// Node (0x20): c[8] name, i16 first_child, i16 next_sibling, i16 keyframe count (0 = root), pad, i32 first keyframe.
+/// Keyframe (0xa0): u32 resource ID (0xffffffff none), u32 frame, +0x0c u16 flags (1 flip x, 2 flip y), +0x0e i16 draw order,
+/// f32 src x,y,w,h, pivot x,y, offset x,y, scale x,y, rot (radians); +0x40 4 x RGBA float corner colours,
+/// +0x80 u8 easing to the next keyframe (0 as parent, 1 hold, 2 linear, 3 ease out, 4 ease in), +0x82 u16 easing strength,
+/// +0x84 u8 blend (5 = as parent), +0x87 u8 ignore parent colour, +0x88 u8 do not ease src/pivot,
+/// +0x89/8a/8b stencil func/write/ref, +0x8d u8 wrap mode (0 clamp, 1 repeat), +0x90 i32 mesh index.
+/// Mesh (0x530): 41 x { f32x4 offset, f32x4 RGBA }, u32 columns, u32 rows; (rows+1)(cols+1) grid points then one centre per cell.
+/// A resource ID can be another anime: src.x = its seq, src.y = start frame, src.w = keep playing, src.h = mix its draw order with ours.
+/// From the exe: node walk 0x1ae7f0, segments 0x1adcb0, transforms and meshes 0x1b6430, easing 0x1b5e80, nested 0x1b25f0.
+/// Not drawn: particle effects, stencil masks.  Anime y points down.
 /// </summary>
 public sealed class Anime
 {
-    public sealed class Sprite
+    public sealed class Key
     {
-        public uint Tex; public RectangleF Src; public PointF Pivot, Offset, Scale; public float Rot;
-        public Vector4[] Colors = Array.Empty<Vector4>();   // +0x40 RGBA per corner (TL TR BL BR)
-        public Blend Blend;                                 // +0x84
-        public bool MaskOnly;                               // +0x8a == 2: writes the stencil only, never colour
-        public bool Repeat;   // +0x8d wrap mode: 1 = repeat the texture when Src exceeds it (0 = clamp to edge)
+        public uint Res; public int Frame, Order, Strength, Mesh; public byte Ease, BlendMode;
+        public bool FlipX, FlipY, OwnColor, FixedSrc, MaskOnly, Repeat;
+        public Vector4 Src, PivotOffset; public Vector2 Scale; public float Rot;
+        public Vector4[] Colors = Array.Empty<Vector4>();   // TL TR BL BR
+    }
+
+    public sealed class MeshGrid { public int Cols, Rows; public Vector2[] Offsets = Array.Empty<Vector2>(); public Vector4[] Colors = Array.Empty<Vector4>(); }
+
+    public readonly record struct Node(int FirstChild, int NextSibling, int KeyCount, int FirstKey);
+    public readonly record struct Segment(int Frame, int Type, int Target);
+    public sealed record Seq(int FirstNode, int Length, Segment[] Segments)
+    {
+        /// <summary>The loop the game settles into, if any.</summary>
+        public (int Start, int End)? Loop
+        {
+            get
+            {
+                int e = Array.FindIndex(Segments, s => s.Type == 2);
+                if (e < 0) return null;
+                int b = Array.FindLastIndex(Segments, e, s => s.Type == 1 && s.Target == Segments[e].Target);
+                int start = b >= 0 ? Segments[b].Frame : Segments[0].Frame;
+                return Segments[e].Frame > start ? (start, Segments[e].Frame) : null;
+            }
+        }
+
+        /// <summary>Frame shown after playing for this long, and the raw time at which that pass over the sequence began.</summary>
+        public float At(float raw)
+        {
+            if (Loop is { } l) return raw < l.End ? raw : l.Start + (raw - l.Start) % (l.End - l.Start);
+            return Math.Min(raw, Length);
+        }
     }
 
     public string Name { get; }
-    public Dictionary<int, (int FirstNode, int NodeCount, int Length)> Seqs { get; } = new();
+    public Fad Archive { get; }
+    public Dictionary<int, Seq> Seqs { get; } = new();
     public List<uint> TextureIds { get; } = new();
-    readonly List<(short FirstChild, short NextSibling, short Flag, short Sprite)> nodes = new();
-    readonly List<Sprite> sprites = new();
+    public List<Node> Nodes { get; } = new();
+    public List<Key> Keys { get; } = new();
+    readonly byte[] b;
+    readonly int meshOffset, meshCount;
+    readonly Dictionary<int, MeshGrid?> meshes = new();
 
-    public Anime(byte[] b, string name)
+    public Anime(byte[] blob, string name, Fad archive)
     {
-        Name = name;
-        int nseq = BitConverter.ToUInt16(b, 0x28), nnode = BitConverter.ToUInt16(b, 0x2c), nspr = BitConverter.ToUInt16(b, 0x2e);
+        Name = name; Archive = archive;
+        var b = this.b = blob;
+        int nseq = BitConverter.ToUInt16(b, 0x28), nseg = BitConverter.ToUInt16(b, 0x2a), nnode = BitConverter.ToUInt16(b, 0x2c), nspr = BitConverter.ToUInt16(b, 0x2e);
         var offs = new int[12];
         for (int i = 0; i < 12; i++) offs[i] = BitConverter.ToInt32(b, 0x34 + i * 4);
         int ntex = BitConverter.ToUInt16(b, 0x34);   // = offs[0], texture count
+        meshOffset = offs[7]; meshCount = offs[7] > 0 ? BitConverter.ToUInt16(b, 0x32) : 0;
         for (int k = 0; k < ntex && offs[11] > 0 && offs[11] + k * 4 + 4 <= b.Length; k++)
             TextureIds.Add(BitConverter.ToUInt32(b, offs[11] + k * 4));
         for (int k = 0; k < nseq; k++)
         {
             int a = offs[1] + k * 16;
             if (a + 12 > b.Length) break;
-            int id = BitConverter.ToUInt16(b, a);
-            if (!Seqs.ContainsKey(id))
-                Seqs[id] = (BitConverter.ToUInt16(b, a + 6), BitConverter.ToUInt16(b, a + 10), BitConverter.ToUInt16(b, a + 8));
+            int first = BitConverter.ToUInt16(b, a + 4), n = Math.Max(0, Math.Min(BitConverter.ToUInt16(b, a + 2), nseg - first));
+            var segs = new Segment[n];
+            for (int i = 0; i < n; i++)
+            {
+                int o = offs[2] + (first + i) * 16;
+                segs[i] = new Segment(BitConverter.ToInt32(b, o), BitConverter.ToInt32(b, o + 4), BitConverter.ToUInt16(b, o + 10));
+            }
+            Seqs.TryAdd(BitConverter.ToUInt16(b, a), new Seq(BitConverter.ToUInt16(b, a + 6), BitConverter.ToUInt16(b, a + 8), segs));
         }
         for (int k = 0; k < nnode; k++)
         {
             int a = offs[3] + k * 0x20;
-            if (a + 0x12 > b.Length) break;
-            nodes.Add((BitConverter.ToInt16(b, a + 8), BitConverter.ToInt16(b, a + 10),
-                       BitConverter.ToInt16(b, a + 12), BitConverter.ToInt16(b, a + 16)));
+            if (a + 0x14 > b.Length) break;
+            Nodes.Add(new Node(BitConverter.ToInt16(b, a + 8), BitConverter.ToInt16(b, a + 10), BitConverter.ToInt16(b, a + 12), BitConverter.ToInt32(b, a + 16)));
         }
         for (int k = 0; k < nspr; k++)
         {
             int a = offs[4] + k * 0xa0;
             if (a + 0xa0 > b.Length) break;
             float F(int o) => BitConverter.ToSingle(b, a + o);
-            sprites.Add(new Sprite
+            int flags = BitConverter.ToUInt16(b, a + 0xc);
+            Keys.Add(new Key
             {
-                Tex = BitConverter.ToUInt32(b, a),
-                Src = new RectangleF(F(0x10), F(0x14), F(0x18), F(0x1c)),
-                Pivot = new PointF(F(0x20), F(0x24)), Offset = new PointF(F(0x28), F(0x2c)),
-                Scale = new PointF(F(0x30), F(0x34)), Rot = F(0x38), Repeat = b[a + 0x8d] == 1,
+                Res = BitConverter.ToUInt32(b, a), Frame = BitConverter.ToInt32(b, a + 4),
+                FlipX = (flags & 1) != 0, FlipY = (flags & 2) != 0, Order = BitConverter.ToInt16(b, a + 0xe),
+                Src = new Vector4(F(0x10), F(0x14), F(0x18), F(0x1c)), PivotOffset = new Vector4(F(0x20), F(0x24), F(0x28), F(0x2c)),
+                Scale = new Vector2(F(0x30), F(0x34)), Rot = F(0x38),
                 Colors = Enumerable.Range(0, 4).Select(q => new Vector4(F(0x40 + q * 16), F(0x44 + q * 16), F(0x48 + q * 16), F(0x4c + q * 16))).ToArray(),
-                Blend = b[a + 0x84] <= 4 ? (Blend)b[a + 0x84] : Blend.Alpha, MaskOnly = b[a + 0x8a] == 2,
+                Ease = b[a + 0x80], Strength = BitConverter.ToUInt16(b, a + 0x82), BlendMode = b[a + 0x84],
+                OwnColor = b[a + 0x87] != 0, FixedSrc = b[a + 0x88] != 0, MaskOnly = b[a + 0x8a] == 2, Repeat = b[a + 0x8d] == 1,
+                Mesh = BitConverter.ToInt32(b, a + 0x90),
             });
         }
     }
 
-    /// <summary>
-    /// Textured sprites of a sequence's rest pose, in draw order, with their anime-space matrices.
-    /// Node +0x08 = first child, +0x0a = next sibling; transforms inherit parent -> child;
-    /// each sibling list is drawn last-to-first (later siblings are behind); a node draws before its children.
-    /// The root (flag 0) contributes no transform. Verified against in-game screenshots and floor contact.
-    /// </summary>
-    public List<(Sprite S, Matrix M)> DrawList(int seq)
+    public MeshGrid? Mesh(int i)
     {
-        var outp = new List<(Sprite, Matrix)>();
-        if (!Seqs.TryGetValue(seq, out var info)) return outp;
-        int budget = 20000;
-
-        void VisitList(int first, Matrix parent, int depth)
+        if (i < 0 || i >= meshCount) return null;
+        lock (meshes)
         {
-            var sibs = new List<int>();
-            for (int ni = first; ni >= 0 && ni < nodes.Count && sibs.Count < 4096; ni = nodes[ni].NextSibling) sibs.Add(ni);
-            for (int k = sibs.Count - 1; k >= 0 && budget-- > 0; k--) Visit(sibs[k], parent, depth);
-        }
-
-        void Visit(int ni, Matrix parent, int depth)
-        {
-            if (depth > 256) return;
-            var (firstChild, _, flag, si) = nodes[ni];
-            var m = parent.Clone();
-            if (flag != 0 && si >= 0 && si < sprites.Count)
+            if (meshes.TryGetValue(i, out var m)) return m;
+            int a = meshOffset + i * 0x530;
+            int cols = a + 0x530 <= b.Length ? BitConverter.ToInt32(b, a + 0x520) : 0, rows = cols > 0 ? BitConverter.ToInt32(b, a + 0x524) : 0;
+            long n = cols > 0 && rows > 0 ? ((long)cols + 1) * (rows + 1) + (long)cols * rows : 0;
+            if (n is > 0 and <= 41)
             {
-                var s = sprites[si];
-                m.Translate(s.Offset.X, s.Offset.Y);
-                m.Rotate(s.Rot * 180f / MathF.PI);   // sprite rotation is stored in radians
-                m.Scale(s.Scale.X, s.Scale.Y);
-                if (s.Tex != 0xffffffff && !s.MaskOnly && s.Src.Width > 0 && s.Src.Height > 0)
+                m = new MeshGrid { Cols = cols, Rows = rows, Offsets = new Vector2[n], Colors = new Vector4[n] };
+                for (int k = 0; k < n; k++)
                 {
-                    var dm = m.Clone();
-                    dm.Translate(-s.Pivot.X, -s.Pivot.Y);
-                    outp.Add((s, dm));
+                    float F(int o) => BitConverter.ToSingle(b, a + k * 32 + o);
+                    m.Offsets[k] = new Vector2(F(0), F(4));
+                    m.Colors[k] = new Vector4(F(16), F(20), F(24), F(28));
                 }
             }
-            if (firstChild >= 0) VisitList(firstChild, m, depth + 1);
-            m.Dispose();
+            return meshes[i] = m;
         }
-
-        using var ident = new Matrix();
-        VisitList(info.FirstNode, ident, 0);
-        return outp;
     }
+
+    public static float Ease(int mode, int strength, float t) => mode switch
+    {
+        2 => t,
+        3 => 1 - MathF.Pow(1 - t, strength / 10f + 1),
+        4 => MathF.Pow(t, strength / 10f + 1),
+        5 => strength == 0 ? t : 1 - (MathF.Pow(strength + 1, 1 - t) - 1) / strength,
+        6 => strength == 0 ? t : (MathF.Pow(strength + 1, t) - 1) / strength,
+        _ => 0,
+    };
+}
+
+/// <summary>One sprite of an evaluated frame, ready to draw.</summary>
+public sealed class DrawItem
+{
+    public Fad Archive = null!; public int Texture, Order;
+    public RectangleF Src; public bool FlipX, FlipY, Repeat;
+    public Matrix3x2 M;                                     // quad-local (0..w, 0..h) -> anime space
+    public Vector4[] Colors = Array.Empty<Vector4>();
+    public Blend Blend;
+    public Vector2[]? MeshPoints; public Vector4[]? MeshColors; public int Cols, Rows;   // quad-local
 }
 
 /// <summary>A rendered (anime, seq): pixels + the point that sits on the record's position.</summary>
@@ -139,8 +183,6 @@ public sealed class SpriteImage
 /// <summary>Loads FADs, resolves global texture IDs, caches decoded textures and rendered sprites.</summary>
 public sealed class AssetLibrary
 {
-    static readonly (string Fad, int Base)[] TexBases = { ("anime.fad", 207), ("resident.fad", 0) };
-
     readonly PsFs ps;
     readonly Dictionary<string, Fad> fads = new();
     readonly Dictionary<string, (Fad F, Fad.Entry E)> animeIndex = new();
@@ -173,7 +215,7 @@ public sealed class AssetLibrary
             a = null;
             if (animeIndex.TryGetValue(name, out var fe))
             {
-                try { a = new Anime(fe.F.Blob(fe.E), name); } catch { a = null; }
+                try { a = new Anime(fe.F.Blob(fe.E), name, fe.F); } catch { a = null; }
             }
             animes[name] = a;
             return a;
@@ -182,8 +224,37 @@ public sealed class AssetLibrary
 
     public long TextureBytes { get { lock (gate) return textureBytes; } }
 
-    Surface? GetTexture(uint gid)
+    /// <summary>
+    /// What a sprite's resource ID means inside its archive: a texture ordinal, or an entry that is not a texture.
+    /// Variation files (type 1) stand for one of several textures that the game picks; the first one is used.
+    /// </summary>
+    (int Texture, Fad.Entry? Other) Resolve(Fad f, uint id)
     {
+        for (int hop = 0; hop < 4; hop++)
+        {
+            if (id >= f.IdBase) return id - f.IdBase < (uint)f.Textures.Count ? ((int)(id - f.IdBase), null) : (-1, null);
+            var e = f.Entries[(int)id];
+            if (e.Type != 1) return (-1, e);
+            id = Variation(f, e);
+        }
+        return (-1, null);
+    }
+
+    readonly Dictionary<(Fad, int), uint> variations = new();
+    uint Variation(Fad f, Fad.Entry e)
+    {
+        lock (gate)
+        {
+            if (variations.TryGetValue((f, e.Index), out var id)) return id;
+            var b = f.Blob(e);      // 0x20 count, 0x28 rows of { c[8] name, u32 id, u32 }
+            id = b.Length >= 0x38 && BitConverter.ToInt32(b, 0x20) > 0 ? BitConverter.ToUInt32(b, 0x30) : 0xffffffff;
+            return variations[(f, e.Index)] = id;
+        }
+    }
+
+    Surface? GetTexture(Fad f, int idx)
+    {
+        uint gid = (f.Name == "anime.fad" ? 0u : 0x10000u) + (uint)idx;
         lock (gate)
             if (textures.TryGetValue(gid, out var t))
             {
@@ -191,12 +262,9 @@ public sealed class AssetLibrary
                 return t.S;
             }
         Surface? surf = null;
-        foreach (var (fn, b) in TexBases)
         {
-            var f = fads[fn];
-            if (gid < b || gid >= b + f.Textures.Count) continue;
-            int idx = (int)gid - b;
             var e = f.Textures[idx];
+            string fn = f.Name;
             string stem = e.Name.Contains('.') ? e.Name[..e.Name.LastIndexOf('.')] : e.Name;
             string path = Path.Combine(GamePaths.TextureCache, $"{fn[..^4]}_{idx:0000}_{stem}.png");
             try
@@ -215,7 +283,6 @@ public sealed class AssetLibrary
                 }
             }
             catch { surf = null; }
-            break;
         }
         lock (gate)
         {
@@ -233,7 +300,206 @@ public sealed class AssetLibrary
         return surf;
     }
 
-    /// <summary>Render a sequence's rest pose. Falls back to seq 0 / any drawable seq if the requested one is track-only.</summary>
+    static readonly Vector4[] White = { Vector4.One, Vector4.One, Vector4.One, Vector4.One };
+    readonly record struct Inherit(Matrix3x2 M, Vector4[] Colors, byte Ease, byte Blend);
+
+    /// <summary>Sprites of a sequence after it has played for <paramref name="raw"/> frames, in draw order.</summary>
+    public List<DrawItem> Evaluate(Anime a, int seq, float raw)
+    {
+        var items = new List<DrawItem>();
+        int budget = 20000;
+        Walk(a, seq, raw, new Inherit(Matrix3x2.Identity, White, 0, 0), items, 0, ref budget);
+        return items.OrderBy(i => i.Order).ToList();        // stable, as in the game
+    }
+
+    void Walk(Anime a, int seqId, float raw, Inherit root, List<DrawItem> outp, int nest, ref int budget)
+    {
+        if (nest > 6 || !a.Seqs.TryGetValue(seqId, out var seq)) return;
+        float now = seq.At(raw);
+        bool looping = seq.Loop != null;
+        VisitList(seq.FirstNode, root, 0, ref budget);
+
+        // later siblings first (behind), then a node's children, then the node itself
+        void VisitList(int first, Inherit parent, int depth, ref int left)
+        {
+            var sibs = new List<int>();
+            for (int ni = first; ni >= 0 && ni < a.Nodes.Count && sibs.Count < 4096; ni = a.Nodes[ni].NextSibling) sibs.Add(ni);
+            for (int k = sibs.Count - 1; k >= 0 && left-- > 0; k--) Visit(sibs[k], parent, depth, ref left);
+        }
+
+        void Visit(int ni, Inherit parent, int depth, ref int left)
+        {
+            if (depth > 256) return;
+            var n = a.Nodes[ni];
+            int cur = -1, last = n.FirstKey + n.KeyCount - 1;
+            if (n.FirstKey >= 0 && last < a.Keys.Count)
+                for (int k = n.FirstKey; k <= last && a.Keys[k].Frame <= now; k++) cur = k;
+            if (cur < 0)        // root, or not started yet: adds nothing
+            {
+                if (n.FirstChild >= 0) VisitList(n.FirstChild, parent, depth + 1, ref left);
+                return;
+            }
+            var key = a.Keys[cur];
+            var next = cur < last ? a.Keys[cur + 1] : null;
+            byte ease = key.Ease != 0 ? key.Ease : parent.Ease, blend = key.BlendMode != 5 ? key.BlendMode : parent.Blend;
+            float t = next == null || ease < 2 ? 0 : Anime.Ease(ease, key.Strength, (now - key.Frame) / (next.Frame - key.Frame));
+            var po = key.PivotOffset; var src = key.Src; var scale = key.Scale; float rot = key.Rot; var colors = key.Colors;
+            if (t != 0)
+            {
+                po = Vector4.Lerp(po, next!.PivotOffset, t); scale = Vector2.Lerp(scale, next.Scale, t); rot += (next.Rot - rot) * t;
+                colors = colors.Select((c, i) => Vector4.Lerp(c, next.Colors[i], t)).ToArray();
+                if (key.FixedSrc) { po.X = key.PivotOffset.X; po.Y = key.PivotOffset.Y; }
+                else src = Vector4.Lerp(src, next.Src, t);
+            }
+            var own = colors;
+            var mesh = a.Mesh(key.Mesh);
+            var mesh2 = mesh != null && next != null ? a.Mesh(next.Mesh) : null;
+            bool morph = t != 0 && mesh2 != null && mesh2.Cols == mesh!.Cols && mesh2.Rows == mesh.Rows;
+            Vector4 MeshColor(int i) => morph ? Vector4.Lerp(mesh!.Colors[i], mesh2!.Colors[i], t) : mesh!.Colors[i];
+            if (mesh != null && mesh2 != null)      // children take their colour from the mesh corners
+            {
+                int w = mesh.Cols, br = (w + 1) * (mesh.Rows + 1) - 1;
+                own = new[] { MeshColor(0), MeshColor(w), MeshColor(br - w), MeshColor(br) };
+            }
+            if (!key.OwnColor) own = own.Select((c, i) => c * parent.Colors[i]).ToArray();
+            var m = Matrix3x2.CreateScale(scale) * Matrix3x2.CreateRotation(rot) * Matrix3x2.CreateTranslation(po.Z, po.W) * parent.M;
+            var state = new Inherit(m, own, ease, blend);
+            if (n.FirstChild >= 0) VisitList(n.FirstChild, state, depth + 1, ref left);
+            if (key.Res == 0xffffffff) return;
+            var (tex, other) = Resolve(a.Archive, key.Res);
+            if (other is { Type: 2 })
+            {
+                var child = other.Name == a.Name ? a : GetAnime(other.Name);
+                if (child == null) return;
+                float since = now - key.Frame;
+                // a nested anime runs on its own clock: "keep playing" survives our keyframes and loops
+                if (key.Src.Z != 0)
+                {
+                    int s0 = cur;
+                    while (s0 > n.FirstKey && a.Keys[s0 - 1].Res == key.Res && a.Keys[s0 - 1].Src.X == key.Src.X) s0--;
+                    since = raw - a.Keys[s0].Frame;
+                }
+                else if (!looping) since = raw - key.Frame;
+                var sub = new List<DrawItem>();
+                Walk(child, (int)key.Src.X, Math.Max(0, key.Src.Y + since), state, sub, nest + 1, ref left);
+                if (key.Src.W == 0)
+                {
+                    sub = sub.OrderBy(i => i.Order).ToList();
+                    foreach (var i in sub) i.Order = key.Order;
+                }
+                outp.AddRange(sub);
+                return;
+            }
+            if (tex < 0 || key.MaskOnly || src.Z <= 0 || src.W <= 0) return;
+            var item = new DrawItem
+            {
+                Archive = a.Archive, Texture = tex, Order = key.Order, Src = new RectangleF(src.X, src.Y, src.Z, src.W),
+                FlipX = key.FlipX, FlipY = key.FlipY, Repeat = key.Repeat, Colors = own,
+                Blend = blend <= 4 ? (Blend)blend : Blend.Alpha, M = Matrix3x2.CreateTranslation(-po.X, -po.Y) * m,
+            };
+            if (mesh != null)
+            {
+                int w = mesh.Cols, h = mesh.Rows, g = (w + 1) * (h + 1);
+                item.Cols = w; item.Rows = h;
+                item.MeshPoints = new Vector2[g + w * h]; item.MeshColors = new Vector4[g + w * h];
+                for (int i = 0; i < item.MeshPoints.Length; i++)
+                {
+                    var off = morph ? Vector2.Lerp(mesh.Offsets[i], mesh2!.Offsets[i], t) : mesh.Offsets[i];
+                    item.MeshPoints[i] = GridPoint(i, w, h) * new Vector2(src.Z, src.W) + off;
+                    var f = GridPoint(i, w, h);
+                    var pc = key.OwnColor ? Vector4.One : Vector4.Lerp(Vector4.Lerp(parent.Colors[0], parent.Colors[1], f.X), Vector4.Lerp(parent.Colors[2], parent.Colors[3], f.X), f.Y);
+                    item.MeshColors[i] = MeshColor(i) * pc;
+                }
+            }
+            outp.Add(item);
+        }
+    }
+
+    /// <summary>Undeformed position (0..1) of a mesh point: the grid row by row, then one centre per cell.</summary>
+    static Vector2 GridPoint(int i, int cols, int rows)
+    {
+        int g = (cols + 1) * (rows + 1);
+        if (i < g) return new Vector2((float)(i % (cols + 1)) / cols, (float)(i / (cols + 1)) / rows);
+        i -= g;
+        return new Vector2((i % cols + .5f) / cols, (i / cols + .5f) / rows);
+    }
+
+    /// <summary>Extent of some sprites in anime space.</summary>
+    public static bool Bounds(IEnumerable<DrawItem> items, out Vector2 min, out Vector2 max)
+    {
+        min = new Vector2(float.MaxValue); max = new Vector2(float.MinValue);
+        foreach (var i in items)
+        {
+            IEnumerable<Vector2> pts = i.MeshPoints ?? new[] { Vector2.Zero, new(i.Src.Width, 0), new(0, i.Src.Height), new(i.Src.Width, i.Src.Height) };
+            foreach (var p in pts)
+            {
+                var q = Vector2.Transform(p, i.M);
+                if (!float.IsFinite(q.X) || !float.IsFinite(q.Y)) continue;
+                min = Vector2.Min(min, q); max = Vector2.Max(max, q);
+            }
+        }
+        return max.X - min.X >= 0.01f && max.Y - min.Y >= 0.01f;
+    }
+
+    /// <summary>Compose sprites into a premultiplied BGRA buffer. False if nothing could be drawn.</summary>
+    public unsafe bool Draw(IEnumerable<DrawItem> items, Matrix3x2 view, byte[] buf, int W, int H)
+    {
+        bool any = false;
+        fixed (byte* dst = buf)
+            foreach (var i in items)
+            {
+                var tex = GetTexture(i.Archive, i.Texture);
+                if (tex == null) continue;
+                any = true;
+                float w = i.Src.Width, h = i.Src.Height;
+                var flip = Matrix3x2.CreateScale(i.FlipX ? -1 : 1, i.FlipY ? -1 : 1) * Matrix3x2.CreateTranslation(i.FlipX ? w : 0, i.FlipY ? h : 0);
+                var m = i.M * view;
+                if (i.MeshPoints == null)
+                {
+                    int f = (i.FlipX ? 1 : 0) | (i.FlipY ? 2 : 0);      // the colours stay with the corners, only the picture flips
+                    var c = f == 0 ? i.Colors : new[] { i.Colors[f], i.Colors[1 ^ f], i.Colors[2 ^ f], i.Colors[3 ^ f] };
+                    Raster.Draw(dst, W, H, W * 4, tex, i.Src, flip * m, i.Repeat, c, i.Blend, 0, H);
+                    continue;
+                }
+                int g = (i.Cols + 1) * (i.Rows + 1);
+                for (int y = 0; y < i.Rows; y++)
+                    for (int x = 0; x < i.Cols; x++)
+                    {
+                        int tl = y * (i.Cols + 1) + x, mid = g + y * i.Cols + x;
+                        int[] ring = { tl, tl + 1, tl + i.Cols + 2, tl + i.Cols + 1 };
+                        for (int e = 0; e < 4; e++)
+                            DrawTriangle(dst, W, H, tex, i, flip, m, ring[e], ring[(e + 1) % 4], mid);
+                    }
+            }
+        return any;
+    }
+
+    static unsafe void DrawTriangle(byte* dst, int W, int H, Surface tex, DrawItem it, Matrix3x2 flip, Matrix3x2 m, int a, int b, int c)
+    {
+        var size = new Vector2(it.Src.Width, it.Src.Height);
+        // texture-local position of each point, and where it lands
+        Vector2 U(int i) => Vector2.Transform(GridPoint(i, it.Cols, it.Rows) * size, flip);
+        Vector2 ua = U(a), ub = U(b), uc = U(c);
+        var t = new[] { Vector2.Transform(it.MeshPoints![a], m), Vector2.Transform(it.MeshPoints[b], m), Vector2.Transform(it.MeshPoints[c], m) };
+        var e = new Matrix3x2(ub.X - ua.X, ub.Y - ua.Y, uc.X - ua.X, uc.Y - ua.Y, ua.X, ua.Y);       // barycentric -> local
+        if (!Matrix3x2.Invert(e, out var inv)) return;
+        var d = new Matrix3x2(t[1].X - t[0].X, t[1].Y - t[0].Y, t[2].X - t[0].X, t[2].Y - t[0].Y, t[0].X, t[0].Y);
+        Vector4 ca = it.MeshColors![a], cb = it.MeshColors[b], cc = it.MeshColors[c];
+        Vector4[] corners;
+        if (ca == cb && ca == cc) corners = new[] { ca };
+        else
+        {
+            corners = new Vector4[4];
+            for (int k = 0; k < 4; k++)
+            {
+                var q = Vector2.Transform(new Vector2((k & 1) * size.X, (k >> 1) * size.Y), inv);
+                corners[k] = ca + (cb - ca) * q.X + (cc - ca) * q.Y;
+            }
+        }
+        Raster.Draw(dst, W, H, W * 4, tex, it.Src, inv * d, it.Repeat, corners, it.Blend, 0, H, t);
+    }
+
+    /// <summary>Still picture of a sequence. Falls back to seq 0 / any drawable seq if the requested one draws nothing.</summary>
     public SpriteImage? Render(string animeName, int seq)
     {
         var a = GetAnime(animeName);
@@ -242,46 +508,44 @@ public sealed class AssetLibrary
         order.AddRange(a.Seqs.Keys.OrderBy(k => k));
         foreach (var s in order.Distinct())
         {
-            var r = RenderSeq(a, s);
-            if (r != null) return r;
+            if (!a.Seqs.TryGetValue(s, out var q)) continue;
+            // where the loop starts (an intro may hide or squash things), else the first frame, unless that is blank
+            foreach (var f in new[] { q.Loop?.Start ?? 0f, 0f, q.Length / 2f, q.Length }.Distinct())
+                if (RenderFrame(a, s, f) is { } r) return r;
         }
         return null;
     }
 
     const float MaxRender = 4096;
 
-    SpriteImage? RenderSeq(Anime a, int seq)
+    SpriteImage? RenderFrame(Anime a, int seq, float frame)
     {
-        var list = a.DrawList(seq);
-        if (list.Count == 0) return null;
-        float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
-        foreach (var (s, m) in list)
-        {
-            var pts = new[] { new PointF(0, 0), new PointF(s.Src.Width, 0), new PointF(0, s.Src.Height), new PointF(s.Src.Width, s.Src.Height) };
-            m.TransformPoints(pts);
-            foreach (var p in pts) { x0 = Math.Min(x0, p.X); y0 = Math.Min(y0, p.Y); x1 = Math.Max(x1, p.X); y1 = Math.Max(y1, p.Y); }
-        }
-        if (x1 - x0 < 0.01f || y1 - y0 < 0.01f) return null;
+        var list = Evaluate(a, seq, frame).Where(i => (i.MeshColors ?? i.Colors).Any(c => c.W > 0)).ToList();
+        if (!Bounds(list, out var min, out var max)) return null;
         // Some backdrops span 16384 units: render those at reduced resolution instead of cropping them.
-        float res = Math.Min(1f, MaxRender / Math.Max(x1 - x0, y1 - y0));
-        int W = Math.Max(1, (int)Math.Ceiling((x1 - x0) * res)), H = Math.Max(1, (int)Math.Ceiling((y1 - y0) * res));
+        float res = Math.Min(1f, MaxRender / Math.Max(max.X - min.X, max.Y - min.Y));
+        int W = Math.Max(1, (int)Math.Ceiling((max.X - min.X) * res)), H = Math.Max(1, (int)Math.Ceiling((max.Y - min.Y) * res));
         var buf = new byte[W * H * 4];
-        bool any = false;
-        unsafe
+        if (!Draw(list, Matrix3x2.CreateTranslation(-min) * Matrix3x2.CreateScale(res), buf, W, H)) return null;
+        return new SpriteImage { Surface = new Surface(W, H, buf), OriginX = -min.X, OriginY = -min.Y, Resolution = res };
+    }
+
+    /// <summary>Particle effects the sequence spawns (they are not drawn).</summary>
+    public bool UsesEffects(Anime a, int seq)
+    {
+        if (!a.Seqs.TryGetValue(seq, out var s)) return false;
+        var todo = new Stack<int>(); var seen = new HashSet<int>();
+        todo.Push(s.FirstNode);
+        while (todo.Count > 0)
         {
-            fixed (byte* dst = buf)
-                foreach (var (s, m) in list)
-                {
-                    var tex = GetTexture(s.Tex);
-                    if (tex == null) continue;
-                    var e = m.Elements;
-                    var mm = new Matrix3x2(e[0], e[1], e[2], e[3], e[4] - x0, e[5] - y0) * Matrix3x2.CreateScale(res);
-                    Raster.Draw(dst, W, H, W * 4, tex, s.Src, mm, s.Repeat, s.Colors, s.Blend, 0, H);
-                    any = true;
-                }
+            int ni = todo.Pop();
+            if (ni < 0 || ni >= a.Nodes.Count || !seen.Add(ni)) continue;
+            var n = a.Nodes[ni];
+            todo.Push(n.FirstChild); todo.Push(n.NextSibling);
+            for (int k = Math.Max(0, n.FirstKey); k < Math.Min(a.Keys.Count, n.FirstKey + n.KeyCount); k++)
+                if (a.Keys[k].Res != 0xffffffff && Resolve(a.Archive, a.Keys[k].Res).Other is { Type: 3 }) return true;
         }
-        foreach (var (_, m) in list) m.Dispose();
-        return any ? new SpriteImage { Surface = new Surface(W, H, buf), OriginX = -x0, OriginY = -y0, Resolution = res } : null;
+        return false;
     }
 
     readonly Dictionary<string, string> descriptions = new();
@@ -295,15 +559,13 @@ public sealed class AssetLibrary
         if (a != null)
             foreach (var gid in a.TextureIds)
             {
-                foreach (var (fn, b) in TexBases)
+                var (tex, _) = Resolve(a.Archive, gid);
+                if (tex >= 0)
                 {
-                    var f = fads[fn];
-                    if (gid < b || gid >= b + f.Textures.Count) continue;
-                    var n = f.Textures[(int)(gid - b)].Name;
+                    var n = a.Archive.Textures[tex].Name;
                     n = n.Contains('.') ? n[..n.LastIndexOf('.')] : n;
                     int us = n.LastIndexOf('_');
                     desc = us > 0 ? n[..us] : n;
-                    break;
                 }
                 if (desc.Length > 0) break;
             }

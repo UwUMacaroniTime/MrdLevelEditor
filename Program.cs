@@ -35,6 +35,17 @@ static class Program
         try { assets = new AssetLibrary(); }
         catch (Exception ex) { MessageBox.Show($"Could not read game assets:\n{ex.Message}", "Mad Rat Dead Level Editor"); return; }
 
+        if (args.Length >= 3 && args[0] == "--anim-sheet")
+        {
+            // --anim-sheet OUTDIR ANIME:SEQ... : eight frames of each sequence side by side
+            foreach (var a in args[2..])
+            {
+                var p = a.Split(':');
+                using var sheet = AnimePreview.Sheet(assets, p[0], int.Parse(p[1]), 8, 240);
+                sheet.Save(Path.Combine(args[1], $"{p[0]}_{p[1]}.png"));
+            }
+            return;
+        }
         if (args.Length == 4 && args[0] == "--picker-shot")
         {
             // open the anime picker on ANIME/SEQ, wait for thumbnails, capture it, exit
@@ -43,7 +54,7 @@ static class Program
             var dlg = new AnimePicker(assets, sc, args[1], int.Parse(args[2]));
             dlg.Shown += async (_, _) =>
             {
-                for (int i = 0; i < 240 && (sc.Pending > 0 || i < 12); i++) await Task.Delay(250);
+                for (int i = 0; i < 240 && (sc.Pending > 0 || !dlg.PreviewReady || i < 12); i++) await Task.Delay(250);
                 await Task.Delay(600);
                 using var bmp = new System.Drawing.Bitmap(dlg.Width, dlg.Height);
                 dlg.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, dlg.Width, dlg.Height));

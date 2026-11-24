@@ -111,9 +111,10 @@ public static unsafe class Raster
 {
     /// <param name="src">source rectangle in texels (may exceed the texture: repeat or clamp decides)</param>
     /// <param name="m">quad-local (0..src.Width, 0..src.Height) -> destination pixels</param>
+    /// <param name="tri">three destination points: draw only inside this triangle</param>
     /// <param name="corners">RGBA tint: one value, or four (top-left, top-right, bottom-left, bottom-right)</param>
     public static void Draw(byte* dst, int dw, int dh, int stride, Surface tex, RectangleF src, Matrix3x2 m,
-                            bool repeat, Vector4[] corners, Blend blend, int yMin, int yMax)
+                            bool repeat, Vector4[] corners, Blend blend, int yMin, int yMax, Vector2[]? tri = null)
     {
         if (!Matrix3x2.Invert(m, out var inv)) return;
         float w = src.Width, h = src.Height;
@@ -122,7 +123,7 @@ public static unsafe class Raster
         float ty0 = float.MaxValue, ty1 = float.MinValue;
         for (int i = 0; i < 4; i++)
         {
-            var p = Vector2.Transform(new Vector2((i & 1) * w, (i >> 1) * h), m);
+            var p = tri != null ? tri[Math.Min(i, 2)] : Vector2.Transform(new Vector2((i & 1) * w, (i >> 1) * h), m);
             ty0 = Math.Min(ty0, p.Y); ty1 = Math.Max(ty1, p.Y);
         }
         int y0 = Math.Max(Math.Max(0, yMin), (int)Math.Clamp(MathF.Floor(ty0), -1e6f, 1e6f));
@@ -154,6 +155,7 @@ public static unsafe class Raster
                 float Y = y + 0.5f, cu = inv.M21 * Y + inv.M31, cv = inv.M22 * Y + inv.M32;
                 float lo = 0.5f, hi = dw - 0.5f;
                 if (!Span(inv.M11, cu, w, ref lo, ref hi) || !Span(inv.M12, cv, h, ref lo, ref hi)) continue;
+                if (tri != null && !TriSpan(tri, Y, ref lo, ref hi)) continue;
                 int x0 = Math.Max(0, (int)MathF.Ceiling(lo - 0.5f)), x1 = Math.Min(dw - 1, (int)MathF.Floor(hi - 0.5f));
                 byte* d = dst + (long)y * stride + x0 * 4;
                 for (int x = x0; x <= x1; x++, d += 4)
@@ -217,6 +219,21 @@ public static unsafe class Raster
 
     static byte Sat(int v) => v > 255 ? (byte)255 : (byte)v;
     static int Mod(int a, int n) { a %= n; return a < 0 ? a + n : a; }
+
+    static bool TriSpan(Vector2[] t, float y, ref float lo, ref float hi)
+    {
+        float a = float.MaxValue, b = float.MinValue;
+        for (int i = 0; i < 3; i++)
+        {
+            var p = t[i]; var q = t[(i + 1) % 3];
+            if (p.Y > q.Y) (p, q) = (q, p);
+            if (y < p.Y || y > q.Y || q.Y - p.Y < 1e-6f) continue;
+            float x = p.X + (q.X - p.X) * (y - p.Y) / (q.Y - p.Y);
+            a = Math.Min(a, x); b = Math.Max(b, x);
+        }
+        lo = Math.Max(lo, a); hi = Math.Min(hi, b);
+        return lo <= hi;
+    }
 
     /// <summary>Narrow [lo,hi] to the X where 0 &lt;= k*X + c &lt; size.</summary>
     static bool Span(float k, float c, float size, ref float lo, ref float hi)
