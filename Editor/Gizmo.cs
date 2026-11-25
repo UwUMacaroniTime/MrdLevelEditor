@@ -64,7 +64,7 @@ public static class Gizmo
     }
 }
 
-/// <summary>Resizing a record's hit quad (0x38), in the record's own unrotated space, relative to its position.</summary>
+/// <summary>Resizing a record's hit quad (0x38), in the record's own unscaled, unrotated space, relative to its position.</summary>
 public sealed class QuadEdit
 {
     readonly (int X, int Y)[] start;
@@ -80,6 +80,23 @@ public sealed class QuadEdit
         IsRect = x0 < x1 && y0 < y1 && start.Distinct().Count() == 4
                  && start.All(c => (c.X == x0 || c.X == x1) && (c.Y == y0 || c.Y == y1));
         for (int i = 0; i < 4; i++) { far[i * 2] = start[i].X == x1; far[i * 2 + 1] = start[i].Y == y1; }
+    }
+
+    /// <summary>
+    /// Scale that applies to the corners. The game multiplies every corner of an area by the record's scale (negative =
+    /// mirrored) and then rotates about its position (exe 0x1b700); it does neither for the camera area and regions.
+    /// </summary>
+    public static Vector2 ScaleOf(StageRecord r)
+    {
+        if (r.Id <= 2 || r.Kind == 7) return Vector2.One;
+        return new(r.ScaleX / 100f, r.ScaleY / 100f);
+    }
+
+    /// <summary>Corner space -> offset from the record's position.</summary>
+    public static Matrix3x2 Matrix(StageRecord r)
+    {
+        var s = ScaleOf(r);
+        return Matrix3x2.CreateScale(s) * Matrix3x2.CreateRotation((r.Id <= 2 || r.Kind == 7 ? 0 : r.Rotation) * MathF.PI / 180);
     }
 
     public Vector2 Centre => new((x0 + x1) / 2f, (y0 + y1) / 2f);

@@ -31,7 +31,7 @@ public static class ScriptGizmos
 
     /// <summary>From a record's position to its middle: an area's position is usually one of its corners.</summary>
     static Vector2 ToMiddle(StageRecord r) => r.Kind is not (2 or 7) || !r.HasQuad ? Vector2.Zero
-        : Vector2.TransformNormal(new QuadEdit(r).Centre, Matrix3x2.CreateRotation((r.Kind == 2 ? r.Rotation : 0) * MathF.PI / 180));
+        : Vector2.TransformNormal(new QuadEdit(r).Centre, QuadEdit.Matrix(r));
 
     /// <param name="posOf">where a record is shown in the world (parallax included)</param>
     /// <param name="zoom">screen pixels per world unit: vectors and rings keep their size on screen</param>

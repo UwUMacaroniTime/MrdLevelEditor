@@ -101,7 +101,7 @@ public sealed class MapView : Control
             // an area's position is usually one of its corners: keep the arms clear of that handle, but rotate about the real origin
             var pivot = PosOf(r);
             if (IsArea(r) && r.HasQuad && mode != GizmoMode.Rotate)
-                pivot += Vector2.TransformNormal(new QuadEdit(r).Centre, Matrix3x2.CreateRotation(QuadRotation(r) * MathF.PI / 180));
+                pivot += Vector2.TransformNormal(new QuadEdit(r).Centre, QuadEdit.Matrix(r));
             return (mode, pivot, mode == GizmoMode.Move ? 0 : r.Rotation);
         }
         return (mode, new((t.Min(r => r.X) + t.Max(r => r.X)) / 2f, (t.Min(r => r.Y) + t.Max(r => r.Y)) / 2f), 0);
@@ -208,7 +208,10 @@ public sealed class MapView : Control
         var (r, _, q) = snapshot[0];
         var d = Rotate(new Vector2(p.X - mouseDown.X, p.Y - mouseDown.Y) / zoom, -QuadRotation(r));
         int sn = shift ? 1 : Math.Max(1, Snap);
-        q.Drag(r, resizeHandle, (int)MathF.Round(d.X / sn) * sn, (int)MathF.Round(d.Y / sn) * sn, alt, sn);
+        // snap to the size seen on the map, then take the record's scale out again
+        var s = QuadEdit.ScaleOf(r);
+        int Local(float v, float scale) => Math.Abs(scale) < 0.005f ? 0 : (int)MathF.Round(MathF.Round(v / sn) * sn / scale);
+        q.Drag(r, resizeHandle, Local(d.X, s.X), Local(d.Y, s.Y), alt, sn);
     }
 
     /// <summary>Esc: put everything back as it was before the current drag.</summary>
@@ -551,9 +554,9 @@ public sealed class MapView : Control
     Matrix3x2 SpriteMatrix(StageRecord r, SpriteImage si) =>
         Matrix3x2.CreateTranslation(-si.OriginX, -si.OriginY) * ObjMatrix(r) * WorldToScreen;
 
-    /// <summary>Hit-quad space -> screen. Rotation applies (except to the camera area and regions), scale does not.</summary>
+    /// <summary>Hit-quad space -> screen: scaled, then rotated about the position (except the camera area and regions).</summary>
     Matrix3x2 QuadMatrix(StageRecord r) =>
-        Matrix3x2.CreateRotation(QuadRotation(r) * MathF.PI / 180f) * Matrix3x2.CreateTranslation(PosOf(r)) * WorldToScreen;
+        QuadEdit.Matrix(r) * Matrix3x2.CreateTranslation(PosOf(r)) * WorldToScreen;
 
     PointF[] QuadScreen(StageRecord r)
     {

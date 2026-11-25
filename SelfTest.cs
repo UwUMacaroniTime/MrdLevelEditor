@@ -534,6 +534,18 @@ static class SelfTest
         area.Rotation = 90;     // local +x now points down: local right edge is at world (3000..2600, 400)
         Only(area); Drag(GizmoMode.Select, 2800, 200, 1, 0, 200, 0, 264); Check("rotated area, local right edge", Quad(area, 0, 0, 464, 400)); Undo();
         area.Rotation = 0;
+        area.ScaleX = -100;     // mirrored about its position: local right edge is now at world x 2600
+        Only(area); Drag(GizmoMode.Select, 2800, 200, 1, -200, 0, -264, 0); Check("mirrored area, local right edge", Quad(area, 0, 0, 464, 400)); Undo();
+        area.ScaleX = 50;       // seen 200 wide
+        Only(area); Drag(GizmoMode.Select, 3100, 200, 1, 100, 0, 132, 0); Check("half-scale area", Quad(area, 0, 0, 464, 400)); Undo();
+        area.ScaleX = 100;
+        // stage 101, record 49400: corners (0,0)..(1024,-256), scale (100,-100), rotation 10, and 50210: scale (-100,100), rotation -20
+        bool Lands(int cx, int cy, int sx, int sy, int rot, float wx, float wy)
+        {
+            var q = StageRecord.NewBlank(60, 101); q.ScaleX = sx; q.ScaleY = sy; q.Rotation = rot;
+            return System.Numerics.Vector2.Distance(System.Numerics.Vector2.Transform(new System.Numerics.Vector2(cx, cy), QuadEdit.Matrix(q)), new(wx, wy)) < 1;
+        }
+        Check("corners are scaled, then rotated", Lands(1024, -256, 100, -100, 10, 964, 429.9f) && Lands(1024, 0, -100, 100, -20, -962.2f, 350.2f));
         area.SetCorner(3, 500, 450);
         Only(area); Drag(GizmoMode.Select, 3500, 450, 1, 0, 0, 32, 16); Check("free quad moves one corner", area.Corner(3) == (532, 466) && area.Corner(2) == (400, 0)); Undo();
         Only(cam); Drag(GizmoMode.Rotate, 6200, 200, 1, 62, 0, 0, 62); Check("camera area only moves", cam.Rotation == 90 && Pos(cam) == (6000 - 64, 0)); Undo();
