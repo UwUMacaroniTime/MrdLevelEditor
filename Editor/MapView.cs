@@ -26,7 +26,7 @@ public sealed class MapView : Control
     public int ActiveLayer = GameplayLayer;
     public bool IsLocked(StageRecord r) => r.Layer >= 0 && r.Layer < LockedLayers.Length && LockedLayers[r.Layer];
     /// <summary>May be clicked and changed on the map.</summary>
-    public bool Editable(StageRecord r) => Pickable(r) && !IsLocked(r) && Passes(r);
+    public bool Editable(StageRecord r) => Pickable(r) && !IsLocked(r) && Passes(r) && !ScreenFixed(r);
     /// <summary>Layer visibility or locks changed: what can no longer be touched is no longer selected.</summary>
     public void LayersChanged()
     {
@@ -575,6 +575,39 @@ public sealed class MapView : Control
         }
     }
 
+    // ---- screen-space objects: backdrops and vignettes
+    /// <summary>
+    /// Records with "flat" set are drawn by the game in screen space (clsObject::SetIs3D(flat == 0)): x/y are pixels from the
+    /// middle of a 1920x1080 screen. Only the parallax preview shows them that way, and
+    /// they can't be clicked there; while editing they are ordinary objects at their own X/Y.
+    /// </summary>
+    public bool ScreenFixed(StageRecord r) =>
+        parallax && r.Flat != 0 && r.Id > 2 && r.Kind is not (2 or 7);      // an area has nothing to draw, and its body is in the world
+
+    /// <summary>Game screen pixels from the centre -> this view.</summary>
+    Matrix3x2 ScreenFixedMatrix =>
+        Matrix3x2.CreateScale(mapDb.ViewHeight * zoom / MapDatabase.ScreenHeight)
+        * Matrix3x2.CreateTranslation(Width / 2f, Height / 2f);
+
+    /// <summary>Zoom so that the whole of what the game shows just fits the view.</summary>
+    public void GameZoom()
+    {
+        if (Width <= 0 || Height <= 0) return;
+        var c = ViewCenterWorld;
+        zoom = Math.Clamp(Math.Min(Width / mapDb.ViewWidth, Height / mapDb.ViewHeight), 0.002f, 8f);
+        CenterOn(c.X, c.Y);
+    }
+
+    /// <summary>The edge of the game's screen, around the view centre.</summary>
+    public RectangleF GameFrame
+    {
+        get
+        {
+            float w = mapDb.ViewWidth * zoom, h = mapDb.ViewHeight * zoom;
+            return new((Width - w) / 2, (Height - h) / 2, w, h);
+        }
+    }
+
     public bool Pickable(StageRecord r) => !parallax || r.Layer == GameplayLayer;
 
     float FactorOf(StageRecord r) => parallax && r.Flat == 0 ? mapDb.Factor(r.Layer) : 0;
@@ -594,7 +627,12 @@ public sealed class MapView : Control
     }
 
     Vector2 PosOf(StageRecord r) => new Vector2(r.X, r.Y) + ShiftOf(r);
-    Vector2 ScreenPos(StageRecord r) { var p = PosOf(r); return ToScreen(p.X, p.Y); }
+    Vector2 ScreenPos(StageRecord r)
+    {
+        if (ScreenFixed(r)) return Vector2.Transform(new Vector2(r.X, r.Y), ScreenFixedMatrix);
+        var p = PosOf(r);
+        return ToScreen(p.X, p.Y);
+    }
 
     /// <summary>Camera position at which the object appears in the middle of the view.</summary>
     Vector2 FocusOf(StageRecord r)
@@ -603,10 +641,11 @@ public sealed class MapView : Control
         return (new Vector2(r.X, r.Y) - AnchorOf(r) * f) / (1 - f);
     }
 
+    /// <summary>Object space -> screen.</summary>
     Matrix3x2 ObjMatrix(StageRecord r) =>
         Matrix3x2.CreateScale(r.ScaleX / 100f, r.ScaleY / 100f)
         * Matrix3x2.CreateRotation(r.Rotation * MathF.PI / 180f)
-        * Matrix3x2.CreateTranslation(PosOf(r));
+        * (ScreenFixed(r) ? Matrix3x2.CreateTranslation(r.X, r.Y) * ScreenFixedMatrix : Matrix3x2.CreateTranslation(PosOf(r)) * WorldToScreen);
 
     bool Passes(StageRecord r)
     {
@@ -627,7 +666,7 @@ public sealed class MapView : Control
 
     /// <summary>Sprite pixel space -> screen.</summary>
     Matrix3x2 SpriteMatrix(StageRecord r, SpriteImage si) =>
-        Matrix3x2.CreateTranslation(-si.OriginX, -si.OriginY) * ObjMatrix(r) * WorldToScreen;
+        Matrix3x2.CreateTranslation(-si.OriginX, -si.OriginY) * ObjMatrix(r);
 
     /// <summary>Hit-quad space -> screen: scaled, then rotated about the position (except the camera area and regions).</summary>
     Matrix3x2 QuadMatrix(StageRecord r) =>
@@ -640,6 +679,7 @@ public sealed class MapView : Control
         return new[] { P(0), P(1), P(3), P(2) };
     }
 
+    public RectangleF ScreenRect(StageRecord r) => ScreenBounds(r);
     RectangleF ScreenBounds(StageRecord r)
     {
         var pts = new List<Vector2>();
@@ -733,6 +773,12 @@ public sealed class MapView : Control
         if (ShowScriptGizmos) DrawScriptHandles(g);
         DrawGroupFrames(g, labelFont);
         DrawGizmo(g);
+        if (parallax)
+        {
+            using var fp = new Pen(Color.FromArgb(150, 255, 255, 255)) { DashStyle = DashStyle.Dash };
+            var f = GameFrame;
+            g.DrawRectangle(fp, f.X, f.Y, f.Width - 1, f.Height - 1);
+        }
         if (drag == Drag.Band)
         {
             using var bp = new Pen(Color.White) { DashStyle = DashStyle.Dot };
@@ -837,7 +883,7 @@ public sealed class MapView : Control
         for (int i = order.Count - 1; i >= 0; i--)
         {
             var r = order[i];
-            if (Picking ? !Passes(r) || !Pickable(r) : !Editable(r)) continue;     // a reference may lead to a locked layer
+            if (Picking ? !Passes(r) || !Pickable(r) || ScreenFixed(r) : !Editable(r)) continue;     // a reference may lead to a locked layer
             var h = Hit(r, p);
             if (h == HitStrength.Solid) solid.Add(r); else if (h == HitStrength.Faint) faint.Add(r);
         }

@@ -26,6 +26,14 @@ public sealed class MapDatabase
         return new MapDatabase();
     }
 
+    /// <summary>Vertical field of view of the game's camera, degrees (clsCamera constructor).</summary>
+    public const float FieldOfView = 45;
+    /// <summary>Screen-space objects (record "flat" set) are placed in pixels of this screen, from its centre.</summary>
+    public const float ScreenWidth = 1920, ScreenHeight = 1080;
+    /// <summary>World units the game's screen is high, at gameplay depth and the normal camera distance.</summary>
+    public float ViewHeight => 2 * CameraDistance * MathF.Tan(FieldOfView / 2 * MathF.PI / 180);
+    public float ViewWidth => ViewHeight * ScreenWidth / ScreenHeight;
+
     /// <summary>How much of the camera's movement an object on this layer follows: 0 = fixed in the world, near 1 = stuck to the screen.</summary>
     public float Factor(int layer)
     {

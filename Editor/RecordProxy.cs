@@ -81,7 +81,7 @@ public sealed class RecordProxy
     [Category(CPos), DisplayName("Scale X %"), Description("Negative mirrors.")] public int ScaleX { get => r.ScaleX; set => Edit("Scale X", x => x.ScaleX = value); }
     [Category(CPos), DisplayName("Scale Y %")] public int ScaleY { get => r.ScaleY; set => Edit("Scale Y", x => x.ScaleY = value); }
     [Category(CPos), Description("Degrees, clockwise.")] public int Rotation { get => r.Rotation; set => Edit("Rotation", x => x.Rotation = value); }
-    [Category(CPos), Description("0 = placed at real layer depth with parallax; nonzero = flat (z = 0).")]
+    [Category(CPos), Description("0 = in the world, at its layer's depth (parallax). Nonzero = fixed to the screen: X/Y are pixels from the centre of a 1920x1080 screen (backdrops, vignettes).")]
     public int Flat { get => r.Flat; set => Edit("Flat", x => x.Flat = value); }
     [Category(CPos), DisplayName("Anchor ID"), Description("Record whose position is the parallax anchor.")]
     public uint AnchorId { get => r.AnchorId; set => Edit("Anchor", x => x.AnchorId = value); }

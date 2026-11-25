@@ -143,6 +143,7 @@ public sealed class MainForm : Form
         miParallax = Toggle("&Parallax preview", () => map.Parallax, v => { map.Parallax = v; stMode.Text = v ? ParallaxText : ""; });
         miParallax.ShortcutKeyDisplayString = "P";
         view.DropDownItems.Add(miParallax);
+        view.DropDownItems.Add(new ToolStripMenuItem("&Game zoom", null, (_, _) => map.GameZoom()) { ShortcutKeyDisplayString = "G" });
         view.DropDownItems.Add(Toggle("Script references", () => map.ShowScriptRefs, v => map.ShowScriptRefs = v));
         view.DropDownItems.Add(Toggle("Script gizmos", () => map.ShowScriptGizmos, v => map.ShowScriptGizmos = v));
         view.DropDownItems.Add(Toggle("ID and name labels", () => map.ShowLabels, v => map.ShowLabels = v));
@@ -190,7 +191,7 @@ public sealed class MainForm : Form
             "Groups: Ctrl+G, Ctrl+Shift+G. Click selects the group, double click goes inside, Esc comes out, F2 renames\n" +
             "Ctrl+N new, Ctrl+D duplicate, Del delete, Ctrl+Z / Ctrl+Y undo/redo\n" +
             "Home: frame all, F: frame selection, Ctrl+F: find ID\n" +
-            "P: parallax preview (camera = view centre; only layer 5 can be clicked)\n\n" +
+            "P: parallax preview (camera = view centre; only layer 5 can be clicked; the dashed frame is the game's screen)\n" +
             "Save to a .dat writes a game-ready compressed stage (via ykcmp.exe); .dec writes raw records.",
             "Controls")));
 
@@ -204,6 +205,10 @@ public sealed class MainForm : Form
             modeButtons[mode] = b;
             bar.Items.Add(b);
         }
+        bar.Items.Add(new ToolStripSeparator());
+        var gameZoom = new ToolStripButton("Game zoom (G)") { DisplayStyle = ToolStripItemDisplayStyle.Text, ToolTipText = "Zoom so that exactly what the game's camera shows fits the view" };
+        gameZoom.Click += (_, _) => map.GameZoom();
+        bar.Items.Add(gameZoom);
         Controls.Add(bar);
         SetGizmo(map.GizmoMode);
         Controls.Add(ms);
@@ -1008,6 +1013,7 @@ public sealed class MainForm : Form
             case Keys.W: SetGizmo(GizmoMode.Move); e.Handled = true; break;
             case Keys.E: SetGizmo(GizmoMode.Rotate); e.Handled = true; break;
             case Keys.R: SetGizmo(GizmoMode.Scale); e.Handled = true; break;
+            case Keys.G: map.GameZoom(); e.Handled = true; break;
             case Keys.P: miParallax.Checked = !miParallax.Checked; e.Handled = true; break;
         }
     }
@@ -1028,6 +1034,7 @@ public sealed class MainForm : Form
 
     // ---- used by the headless screenshots
     public void Headless() => noQuietSave = true;
+    public void GameZoom() => map.GameZoom();
     public void ShowGroups() { leftTabs.SelectedIndex = 0; groupBy.SelectedIndex = 1; }
     public void EnterGroupOf(uint id)
     {
