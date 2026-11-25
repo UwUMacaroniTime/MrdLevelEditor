@@ -62,10 +62,20 @@ public static class RecordOps
 public static class RecordClipboard
 {
     const string Format = "MrdLevelEditor.Records.1";
+    static readonly byte[] MetaMark = { (byte)'M', (byte)'E', (byte)'T', (byte)'A' };
 
-    public static byte[] Pack(IReadOnlyList<StageRecord> recs)
+    public static byte[] Pack(IReadOnlyList<StageRecord> recs, MetaBlock? meta = null)
     {
-        var b = new byte[4 + recs.Count * StageRecord.Size];
+        // names and groups follow the records; older versions stop reading before them
+        var json = meta == null ? Array.Empty<byte>() : System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(meta);
+        int end = 4 + recs.Count * StageRecord.Size;
+        var b = new byte[end + (meta == null ? 0 : 8 + json.Length)];
+        if (meta != null)
+        {
+            MetaMark.CopyTo(b, end);
+            BitConverter.TryWriteBytes(b.AsSpan(end + 4), json.Length);
+            json.CopyTo(b, end + 8);
+        }
         BitConverter.TryWriteBytes(b, recs.Count);      // the clipboard may round sizes up, so store the count
         for (int i = 0; i < recs.Count; i++) recs[i].Data.CopyTo(b, 4 + i * StageRecord.Size);
         return b;
@@ -81,16 +91,33 @@ public static class RecordClipboard
         return list;
     }
 
-    public static void Set(IReadOnlyList<StageRecord> recs)
+    public static MetaBlock? UnpackMeta(byte[] b)
+    {
+        if (b.Length < 4) return null;
+        int n = BitConverter.ToInt32(b, 0);
+        long o = 4 + (long)n * StageRecord.Size;
+        if (n < 0 || o + 8 > b.Length || !b.AsSpan((int)o, 4).SequenceEqual(MetaMark)) return null;
+        int len = BitConverter.ToInt32(b, (int)o + 4);
+        if (len < 0 || o + 8 + len > b.Length) return null;
+        try { return System.Text.Json.JsonSerializer.Deserialize<MetaBlock>(b.AsSpan((int)o + 8, len)); }
+        catch (System.Text.Json.JsonException) { return null; }
+    }
+
+    public static void Set(IReadOnlyList<StageRecord> recs, MetaBlock? meta = null)
     {
         var d = new DataObject();
-        d.SetData(Format, false, new MemoryStream(Pack(recs)));
+        d.SetData(Format, false, new MemoryStream(Pack(recs, meta)));
         Clipboard.SetDataObject(d, true, 5, 50);
     }
 
-    public static List<StageRecord> Get()
+    public static (List<StageRecord> Records, MetaBlock? Meta) Get()
     {
-        try { return Clipboard.GetDataObject()?.GetData(Format, false) is MemoryStream ms ? Unpack(ms.ToArray()) : new(); }
-        catch (ExternalException) { return new(); }
+        try
+        {
+            if (Clipboard.GetDataObject()?.GetData(Format, false) is not MemoryStream ms) return (new(), null);
+            var b = ms.ToArray();
+            return (Unpack(b), UnpackMeta(b));
+        }
+        catch (ExternalException) { return (new(), null); }
     }
 }

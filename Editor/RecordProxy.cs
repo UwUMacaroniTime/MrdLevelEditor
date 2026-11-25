@@ -23,7 +23,11 @@ public sealed class RecordProxy
     readonly StageRecord r;
     readonly Action<StageRecord, string, Action<StageRecord>> edit;
 
-    public RecordProxy(StageRecord rec, Action<StageRecord, string, Action<StageRecord>> edit) { r = rec; this.edit = edit; }
+    readonly Companion? meta;
+    readonly Action<StageRecord, string>? rename;
+
+    public RecordProxy(StageRecord rec, Action<StageRecord, string, Action<StageRecord>> edit, Companion? meta = null, Action<StageRecord, string>? rename = null)
+    { r = rec; this.edit = edit; this.meta = meta; this.rename = rename; }
     [Browsable(false)] public StageRecord Record => r;
     void Edit(string what, Action<StageRecord> a) => edit(r, what, a);
     public void SetAnimeSeq(string anime, int seq) => Edit("Anime/seq", x => { x.AnimeName = anime; x.Seq = seq; });
@@ -33,6 +37,10 @@ public sealed class RecordProxy
 
     [Category(CId), Description("Record key used by GimmickCreate / MapGetGimmick / script args. 1 = boss camera view area, 2 = player start.")]
     public uint Id { get => r.Id; set => Edit("Id", x => x.Id = value); }
+    [Category(CId), DisplayName("(Name)"), Description("Editor only: Name for this object.")]
+    public string Name { get => meta?.NameOf(r) ?? ""; set => rename?.Invoke(r, value ?? ""); }
+    [Category(CId), DisplayName("(Group)"), Description("Editor only: Group this object is in (Ctrl+G / Ctrl+Shift+G).")]
+    public string Group => string.Join(" / ", (meta?.GroupOf(r)?.Chain() ?? Enumerable.Empty<ObjectGroup>()).Reverse().Select(g => g.Name));
     [Category(CId), Description("Stage number (should match the file).")]
     public uint Stage { get => r.Stage; set => Edit("Stage", x => x.Stage = value); }
     [Category(CId), Description("6 static tile (render only, no object), 1 animated actor, 2 invisible physics area built from the hit quad, 3 rope joint, 4 pulley joint, 5 particle (3-5 appear in no shipped stage), 7 region rect, 0 special.")]

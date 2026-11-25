@@ -15,12 +15,6 @@ static class Program
             Environment.ExitCode = SelfTest.Run(args[1], args[2]);
             return;
         }
-        if (args.Length == 2 && args[0] == "--build-prefabs")
-        {
-            if (!GamePaths.TryInit()) { Environment.ExitCode = 2; return; }
-            Environment.ExitCode = PrefabBuilder.Run(args[1]);
-            return;
-        }
         if (!GamePaths.TryInit())
         {
             using var dlg = new FolderBrowserDialog { Description = "Select the game's root folder (the one containing game_data\\)" };
@@ -65,6 +59,7 @@ static class Program
             return;
         }
         var form = new MainForm(assets);
+        if (args.Length > 0 && args[0].StartsWith("--")) form.Headless();     // never writes beside the stage
         if (args.Length >= 3 && args[0] == "--leaktest")
         {
             form.Shown += async (_, _) => await LeakTest.Run(form, assets, args[1], args[2..]);
@@ -86,6 +81,10 @@ static class Program
                 if (gi > 0) form.SetGizmo(Enum.Parse<GizmoMode>(args[gi + 1], true));
                 if (pi > 0) form.ShowPrefabTab(args[pi + 1]);
                 if (vi > 0) form.SetView(wantParallax, V(1), V(2), V(3));
+                string? Opt(string n) => Array.IndexOf(args, n) is > 0 and var o ? args[o + 1] : null;
+                if (args.Contains("--groups")) form.ShowGroups();
+                if (Opt("--group-of") is { } go) form.SelectGroupOf(uint.Parse(go));
+                if (Opt("--enter-group-of") is { } eg) form.EnterGroupOf(uint.Parse(eg));
                 for (int i = 0; i < 1200 && form.PendingSprites > 0 || i < 20; i++) await Task.Delay(250);
                 await Task.Delay(500);
                 using var bmp = new System.Drawing.Bitmap(form.Width, form.Height);

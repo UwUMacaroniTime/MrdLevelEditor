@@ -21,6 +21,57 @@ public sealed class MapView : Control
     public bool ShowTiles = true, ShowActors = true, ShowAreas = true, ShowRuntime = false, ShowLabels = false, ShowSprites = true;
     public int Snap = 16;
 
+    // ---- layers
+    public bool[] LockedLayers { get; } = new bool[16];
+    public int ActiveLayer = GameplayLayer;
+    public bool IsLocked(StageRecord r) => r.Layer >= 0 && r.Layer < LockedLayers.Length && LockedLayers[r.Layer];
+    /// <summary>May be clicked and changed on the map.</summary>
+    public bool Editable(StageRecord r) => Pickable(r) && !IsLocked(r) && Passes(r);
+    /// <summary>Layer visibility or locks changed: what can no longer be touched is no longer selected.</summary>
+    public void LayersChanged()
+    {
+        if (Selection.RemoveWhere(r => !Editable(r)) > 0) SelectionChanged?.Invoke();
+        Invalidate();
+    }
+
+    // ---- names and groups
+    public Companion Meta { get; private set; } = new();
+    /// <summary>The group being edited from inside: its members are picked one by one.</summary>
+    public ObjectGroup? Entered { get; private set; }
+    public event Action<string>? Message;
+
+    public void EnterGroup(ObjectGroup? g)
+    {
+        if (Entered == g) return;
+        Entered = g;
+        Message?.Invoke(g == null ? "" : $"Inside group \"{g.Name}\" (Esc to leave)");
+        Invalidate();
+    }
+
+    /// <summary>The group a click on this record selects as a whole, or null for the record alone.</summary>
+    public ObjectGroup? UnitGroup(StageRecord r)
+    {
+        ObjectGroup? best = null;
+        foreach (var g in Meta.GroupOf(r)?.Chain() ?? Enumerable.Empty<ObjectGroup>())
+        {
+            if (g == Entered) return best;
+            best = g;
+        }
+        return best;        // not inside the entered group: the outermost one
+    }
+
+    bool InsideEntered(StageRecord r) => Entered == null || Meta.IsIn(r, Entered);
+
+    /// <summary>Everything a click on this record selects.</summary>
+    public List<StageRecord> UnitOf(StageRecord r)
+    {
+        if (Stage == null || UnitGroup(r) is not { } g) return new() { r };
+        var all = Meta.Members(Stage, g).ToList();
+        var can = all.Where(Editable).ToList();
+        if (can.Count < all.Count) Message?.Invoke($"{all.Count - can.Count} object(s) of \"{g.Name}\" are locked or hidden, so they are not selected");
+        return can.Contains(r) ? can : new() { r };
+    }
+
     public event Action? SelectionChanged;
     public event Action<List<(StageRecord R, int OldX, int OldY, int NewX, int NewY)>>? MoveCommitted;
     public event Action<PointF>? CursorWorld;
@@ -29,7 +80,25 @@ public sealed class MapView : Control
     protected override void OnMouseDoubleClick(MouseEventArgs e)
     {
         base.OnMouseDoubleClick(e);
-        if (e.Button == MouseButtons.Left && Selection.Count == 1 && !pickedOnLastPress) ObjectDoubleClicked?.Invoke(Selection.First());
+        if (e.Button != MouseButtons.Left || Stage == null || pickedOnLastPress) return;
+        if (Open(e.Location)) return;
+        if (Selection.Count == 1) ObjectDoubleClicked?.Invoke(Selection.First());
+    }
+
+    /// <summary>Double click: go into the group under the point. False if there is none.</summary>
+    public bool Open(Point p)
+    {
+        var (solid, faint) = HitsAt(p);
+        var hits = solid.Count > 0 ? solid : faint;
+        var hit = hits.FirstOrDefault(Selection.Contains) ?? hits.FirstOrDefault();
+        if (hit == null || UnitGroup(hit) is not { } g) return false;
+        CancelDrag();
+        EnterGroup(g);
+        Selection.Clear();
+        foreach (var r in UnitOf(hit)) Selection.Add(r);
+        SelectionChanged?.Invoke();
+        Invalidate();
+        return true;
     }
 
     float zoom = 0.1f;
@@ -73,13 +142,13 @@ public sealed class MapView : Control
     static bool CanTransform(StageRecord r) => r.Id > 2 && r.Kind != 7;
     static float QuadRotation(StageRecord r) => CanTransform(r) ? r.Rotation : 0;
 
-    List<StageRecord> GizmoTargets() => Selection.Where(Pickable).ToList();
+    List<StageRecord> GizmoTargets() => Selection.Where(Editable).ToList();
 
     StageRecord? ResizeTarget()
     {
         if (!ShowAreas || Selection.Count != 1) return null;
         var r = Selection.First();
-        return IsArea(r) && r.HasQuad && Pickable(r) ? r : null;
+        return IsArea(r) && r.HasQuad && Editable(r) ? r : null;
     }
 
     /// <summary>What the gizmo acts on: mode, pivot (world) and axis angle. Null = nothing to show.</summary>
@@ -274,7 +343,7 @@ public sealed class MapView : Control
         done(r);
     }
 
-    StageRecord? ScriptTarget() => ShowScriptGizmos && Selection.Count == 1 && Selection.First() is var r && Pickable(r) ? r : null;
+    StageRecord? ScriptTarget() => ShowScriptGizmos && Selection.Count == 1 && Selection.First() is var r && Editable(r) ? r : null;
 
     List<ScriptHandle> ScriptHandles() => ScriptTarget() is { } r ? ScriptGizmos.For(r, ById, PosOf, zoom) : new();
 
@@ -441,10 +510,15 @@ public sealed class MapView : Control
     }
 
     public float Zoom => zoom;
+    public (float X, float Y, float Zoom) CurrentView { get { var c = ViewCenterWorld; return (c.X, c.Y, zoom); } }
 
-    public void SetStage(StageFile? s)
+    public void SetStage(StageFile? s, Companion? meta = null)
     {
         Stage = s;
+        Meta = meta ?? new();
+        Entered = null;
+        Meta.Locked.CopyTo(LockedLayers, 0);
+        ActiveLayer = Meta.ActiveLayer;
         mapDb = MapDatabase.ForStage(s?.StageNumber ?? 0);
         Selection.Clear();
         moveStart = new(); drag = Drag.None; part = GizmoPart.None; snapshot = new(); scriptDrag = null;
@@ -471,6 +545,7 @@ public sealed class MapView : Control
         for (int i = 0; i < Stage.Records.Count; i++) idx[Stage.Records[i]] = i;
         order = Stage.Records.OrderBy(r => r.Layer).ThenBy(r => r.ZOffset).ThenBy(r => idx[r]).ToList();
         Selection.RemoveWhere(r => !idx.ContainsKey(r));
+        if (Entered != null && !Stage.Records.Any(r => Meta.IsIn(r, Entered))) EnterGroup(null);
         Invalidate();
     }
 
@@ -620,9 +695,11 @@ public sealed class MapView : Control
             bool hasSprite = SpriteOf(r) != null;
             if (r.Id == 1 && r.HasQuad) { DrawViewArea(g, r); continue; }
             if (r.Id == 2) { DrawStart(g, r); continue; }
+            if (!InsideEntered(r) && !hasSprite && !(ShowAreas && r.HasQuad)) continue;
             if (ShowAreas && r.HasQuad && (r.Kind == 2 || r.Kind == 7))
             {
                 var q = QuadScreen(r);
+                if (!InsideEntered(r)) { using var faintPen = new Pen(Color.FromArgb(60, 160, 160, 160)); g.DrawPolygon(faintPen, q); continue; }
                 var col = r.Kind == 7 ? Color.FromArgb(40, 255, 255, 255) : BodyColors.GetValueOrDefault(r.BodyType, Color.FromArgb(60, 200, 200, 200));
                 using (var br = new SolidBrush(col)) g.FillPolygon(br, q);
                 bool scripted = r.ScriptNames().Any();
@@ -640,7 +717,7 @@ public sealed class MapView : Control
             if (ShowLabels && zoom > 0.08f)
             {
                 var c = ScreenPos(r);
-                TextRenderer.DrawText(g, r.Id.ToString(), labelFont, new Point((int)c.X + 5, (int)c.Y - 14), Color.White);
+                TextRenderer.DrawText(g, Meta.NameOf(r) is { } nm ? $"{r.Id} {nm}" : r.Id.ToString(), labelFont, new Point((int)c.X + 5, (int)c.Y - 14), Color.White);
             }
         }
         using (var selPen = new Pen(Color.Yellow, 1.5f) { DashStyle = DashStyle.Dash })
@@ -654,11 +731,26 @@ public sealed class MapView : Control
             }
         if (ShowScriptRefs) DrawRefs(g);
         if (ShowScriptGizmos) DrawScriptHandles(g);
+        DrawGroupFrames(g, labelFont);
         DrawGizmo(g);
         if (drag == Drag.Band)
         {
             using var bp = new Pen(Color.White) { DashStyle = DashStyle.Dot };
             g.DrawRectangle(bp, band);
+        }
+    }
+
+    /// <summary>A labelled frame around every group that is selected as a whole.</summary>
+    void DrawGroupFrames(Graphics g, Font font)
+    {
+        foreach (var grp in Selection.Select(UnitGroup).Where(x => x != null).Distinct().Take(50))
+        {
+            var rects = Selection.Where(r => UnitGroup(r) == grp).Select(ScreenBounds).ToList();
+            float x0 = rects.Min(r => r.Left) - 6, y0 = rects.Min(r => r.Top) - 6, x1 = rects.Max(r => r.Right) + 6, y1 = rects.Max(r => r.Bottom) + 6;
+            var c = Color.FromArgb(255, Color.FromArgb(grp!.Color));
+            using var pen = new Pen(c, 2);
+            g.DrawRectangle(pen, x0, y0, x1 - x0, y1 - y0);
+            TextRenderer.DrawText(g, grp.Name, font, new Point((int)Math.Clamp(x0, -30000, 30000), (int)Math.Clamp(y0 - 16, -30000, 30000)), c);
         }
     }
 
@@ -691,7 +783,8 @@ public sealed class MapView : Control
             }
             if (x1 < 0 || y1 < 0 || x0 > fw || y0 > fh) continue;
             bool white = r.ColorR == 255 && r.ColorG == 255 && r.ColorB == 255 && r.ColorA == 255;
-            var tint = white ? NoTint : new[] { new Vector4(r.ColorR, r.ColorG, r.ColorB, r.ColorA) / 255f };
+            bool dim = !InsideEntered(r);
+            var tint = white && !dim ? NoTint : new[] { new Vector4(r.ColorR, r.ColorG, r.ColorB, r.ColorA * (dim ? .3f : 1)) / 255f };
             // surface pixels -> sprite units -> screen
             items.Add((si, Matrix3x2.CreateScale(1 / si.Resolution) * m, tint, y0, y1));
         }
@@ -744,7 +837,7 @@ public sealed class MapView : Control
         for (int i = order.Count - 1; i >= 0; i--)
         {
             var r = order[i];
-            if (!Passes(r) || !Pickable(r)) continue;
+            if (Picking ? !Passes(r) || !Pickable(r) : !Editable(r)) continue;     // a reference may lead to a locked layer
             var h = Hit(r, p);
             if (h == HitStrength.Solid) solid.Add(r); else if (h == HitStrength.Faint) faint.Add(r);
         }
@@ -844,16 +937,26 @@ public sealed class MapView : Control
 
         if (hit == null)
         {
-            if (!ctrl) Selection.Clear();
+            if (!ctrl) { Selection.Clear(); EnterGroup(null); }
             drag = Drag.Band; band = new Rectangle(at, Size.Empty);
             SelectionChanged?.Invoke(); Invalidate();
             return;
         }
-        if (ctrl) { if (!Selection.Remove(hit)) Selection.Add(hit); }
-        else if (!Selection.Contains(hit) || alt) { Selection.Clear(); Selection.Add(hit); }
+        if (ctrl)
+        {
+            bool off = Selection.Contains(hit);
+            foreach (var r in UnitOf(hit)) if (off) Selection.Remove(r); else Selection.Add(r);
+        }
+        else if (alt) { Selection.Clear(); Selection.Add(hit); }        // always the one object, even in a group
+        else if (!Selection.Contains(hit))
+        {
+            if (!InsideEntered(hit)) EnterGroup(null);
+            Selection.Clear();
+            foreach (var r in UnitOf(hit)) Selection.Add(r);
+        }
         SelectionChanged?.Invoke();
         drag = Drag.Move;
-        moveStart = Selection.Select(r => (r, r.X, r.Y)).ToList();
+        moveStart = Selection.Where(Editable).Select(r => (r, r.X, r.Y)).ToList();
         Invalidate();
     }
 
@@ -917,7 +1020,8 @@ public sealed class MapView : Control
         else if (drag == Drag.Band && band.Width > 3 && band.Height > 3)
         {
             foreach (var r in order)
-                if (Passes(r) && Pickable(r) && band.Contains(Rectangle.Round(ScreenBounds(r)))) Selection.Add(r);
+                if (Editable(r) && !Selection.Contains(r) && band.Contains(Rectangle.Round(ScreenBounds(r))))
+                    foreach (var m in UnitOf(r)) Selection.Add(m);
             SelectionChanged?.Invoke();
         }
         drag = Drag.None;
@@ -936,14 +1040,27 @@ public sealed class MapView : Control
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
-        if (e.KeyCode == Keys.Escape && CancelDrag()) { e.Handled = true; return; }
+        if (e.KeyCode == Keys.Escape)
+        {
+            e.Handled = true;
+            if (CancelDrag()) return;
+            if (Entered is { } left)
+            {
+                EnterGroup(left.Parent);
+                Selection.Clear();
+                if (Stage != null) foreach (var r in Meta.Members(Stage, left).Where(Editable)) Selection.Add(r);
+                SelectionChanged?.Invoke();
+            }
+            return;
+        }
         if (drag != Drag.None) return;
         if (Selection.Count == 0) return;
         int step = Math.Max(1, Snap) * (e.Shift ? 8 : 1);
         int dx = e.KeyCode switch { Keys.Left => -step, Keys.Right => step, _ => 0 };
         int dy = e.KeyCode switch { Keys.Up => -step, Keys.Down => step, _ => 0 };
         if (dx == 0 && dy == 0) return;
-        var moved = Selection.Select(r => (r, r.X, r.Y, r.X + dx, r.Y + dy)).ToList();
+        var moved = Selection.Where(Editable).Select(r => (r, r.X, r.Y, r.X + dx, r.Y + dy)).ToList();
+        if (moved.Count == 0) return;
         foreach (var m in moved) { m.r.X = m.Item4; m.r.Y = m.Item5; }
         MoveCommitted?.Invoke(moved);
         Invalidate();

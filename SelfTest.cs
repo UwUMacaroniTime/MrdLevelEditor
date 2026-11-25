@@ -49,6 +49,8 @@ static class SelfTest
             failures += TestPicking(L, new AssetLibrary());
             failures += TestAnimation(L, new AssetLibrary(), outDir);
             failures += TestEditing(L, lib: new AssetLibrary(), outDir);
+            failures += TestCompanion(L, outDir);
+            failures += TestGroupsAndLayers(L);
             failures += TestScripts(L, outDir);
 
             // 2. texture decode vs Python-decoded cache
@@ -601,6 +603,144 @@ static class SelfTest
         File.WriteAllText(Path.Combine(dir, "prefabs.json"), "{ broken");
         var broken = new PrefabLibrary(dir);
         Check("corrupt file is kept aside", broken.Warning != null && broken.All.Count() == n && Directory.GetFiles(dir, "*.bad").Length == 1);
+        return bad;
+    }
+
+    static StageRecord Box(uint id, int layer, int x, int y, int w = 100, int h = 100)
+    {
+        var r = StageRecord.NewBlank(id, 501);
+        r.Layer = layer; r.X = x; r.Y = y;
+        r.SetCorner(0, 0, 0); r.SetCorner(1, 0, h); r.SetCorner(2, w, 0); r.SetCorner(3, w, h);
+        return r;
+    }
+
+    static int TestCompanion(Action<string> L, string outDir)
+    {
+        int bad = 0;
+        void Check(string what, bool ok) { L($"companion: {what}: {(ok ? "OK" : "FAIL")}"); if (!ok) bad++; }
+        var dir = Path.Combine(outDir, "companion");
+        if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, "Stage0501.dec");
+        var file = Companion.PathFor(path);
+        StageFile Fresh() { var s = new StageFile(); s.Records.AddRange(new[] { Box(10, 5, 0, 0), Box(20, 5, 0, 0), Box(20, 5, 9, 9), Box(30, 5, 0, 0) }); return s; }
+        var st = Fresh(); st.Save(path);
+        var c = new Companion();
+        c.Save(path, st);
+        Check("nothing to keep makes no file", !File.Exists(file));
+        var outer = c.NewGroup(st, "Outer", null); var inner = c.NewGroup(st, "Inner", outer);
+        c.SetName(st.Records[0], "Door"); c.SetName(st.Records[2], "Second 20"); c.SetGroup(st.Records[1], inner); c.SetGroup(st.Records[2], outer);
+        c.Locked[3] = true; c.ActiveLayer = 7; c.View = (12.5f, -3, .25f);
+        c.Save(path, st);
+        st = StageFile.Load(path);
+        var d = Companion.Load(path, st);
+        var r = st.Records;
+        Check("names, and the right one of two equal IDs", d.NameOf(r[0]) == "Door" && d.NameOf(r[1]) == null && d.NameOf(r[2]) == "Second 20");
+        Check("nested groups", d.GroupOf(r[1]) is { Name: "Inner", Parent.Name: "Outer" } && d.GroupOf(r[2]) == d.GroupOf(r[1])!.Parent && d.GroupOf(r[3]) == null);
+        Check("locks, active layer, view", d.Locked[3] && !d.Locked[4] && d.ActiveLayer == 7 && d.View == (12.5f, -3, .25f));
+        var t0 = File.ReadAllText(file); d.Save(path, st);
+        Check("saving unchanged writes the same", File.ReadAllText(file) == t0);
+        Check("the stage itself is unaffected", StageFile.Load(path).Raw().AsSpan().SequenceEqual(Fresh().Raw()));
+        r[0].Id = 99; d.Save(path, st); st.Save(path);
+        st = StageFile.Load(path); d = Companion.Load(path, st);
+        Check("a changed ID keeps its name", d.NameOf(st.Records[0]) == "Door" && st.Records[0].Id == 99);
+        st.Records.RemoveAt(0); st.Save(path); d = Companion.Load(path, st);
+        bool warned = d.Warning != null;
+        d.Save(path, st);
+        st.Records.Insert(0, Box(99, 5, 0, 0)); d = Companion.Load(path, st);
+        Check("a missing object's name is kept and comes back", warned && d.NameOf(st.Records[0]) == "Door" && d.Warning == null);
+        File.WriteAllText(file, File.ReadAllText(file).Replace("\"Version\": 1", "\"Version\": 1, \"FutureThing\": {\"a\": 5}"));
+        d = Companion.Load(path, st); d.SetName(st.Records[0], "Renamed"); d.Save(path, st);
+        Check("unknown fields survive", File.ReadAllText(file).Contains("FutureThing") && File.ReadAllText(file).Contains("Renamed"));
+        var newer = File.ReadAllText(file).Replace("\"Version\": 1", "\"Version\": 2");
+        File.WriteAllText(file, newer);
+        d = Companion.Load(path, st); d.SetName(st.Records[0], "X"); d.Save(path, st);
+        Check("a newer file is not overwritten", d.ReadOnly && d.Warning != null && File.ReadAllText(file) == newer);
+        File.WriteAllText(file, "{ broken");
+        d = Companion.Load(path, st);
+        Check("a corrupt file is kept aside", d.Warning != null && !File.Exists(file) && Directory.GetFiles(dir, "*.bad").Length == 1);
+        return bad;
+    }
+
+    static int TestGroupsAndLayers(Action<string> L)
+    {
+        int bad = 0;
+        void Check(string what, bool ok) { L($"groups: {what}: {(ok ? "OK" : "FAIL")}"); if (!ok) bad++; }
+        var st = new StageFile();
+        StageRecord a = Box(10, 5, 0, 0), b = Box(20, 5, 200, 0), c = Box(30, 5, 400, 0), d = Box(40, 6, 600, 0), e = Box(50, 5, 800, 0);
+        st.Records.AddRange(new[] { a, b, c, d, e });
+        var m = new Companion();
+        using var v = new MapView { Width = 1000, Height = 600, GizmoMode = GizmoMode.Select };
+        v.SetStage(st, m); v.SetView(450, 50, 1);
+        Point At(StageRecord r, int dx = 50) => new(r.X + dx - 450 + 500, r.Y + 50 - 50 + 300);
+        void Click(Point p, bool ctrl = false, bool alt = false) { v.Press(p, ctrl, alt); v.Release(); }
+        bool Sel(params StageRecord[] want) => v.Selection.SetEquals(want);
+        var empty = new Point(5, 590);
+
+        v.LockedLayers[6] = true;
+        Click(At(d)); Check("a locked object can't be clicked", Sel());
+        v.Press(new Point(5, 5), false, false); v.DragTo(new Point(995, 595), false, false); v.Release();
+        Check("or box-selected", Sel(a, b, c, e));
+        v.Selection.Clear(); v.Selection.Add(d); v.GizmoMode = GizmoMode.Move;
+        v.Press(At(d, 0), false, false); v.DragTo(new Point(At(d, 0).X + 64, At(d, 0).Y), false, false); v.Release();
+        Check("or moved by the gizmo when selected from the list", d.X == 600);
+        v.GizmoMode = GizmoMode.Select; v.Selection.Clear(); v.Selection.Add(d); v.Selection.Add(a);
+        v.LayersChanged(); Check("locking drops it from the selection", Sel(a));
+        v.LockedLayers[6] = false; Click(At(d)); Check("unlocked again", Sel(d));
+        v.LayerVisible[6] = false; v.LayersChanged(); Check("hiding drops it too", Sel()); v.LayerVisible[6] = true;
+
+        // group a+b, then (ab)+c
+        var undo0 = GroupOps.Capture(m, st);
+        var g1 = GroupOps.Group(m, st, new[] { a, b }, null, "G1")!;
+        Click(empty); Click(At(a)); Check("a click selects the group", Sel(a, b));
+        Click(At(c), ctrl: true); Check("Ctrl adds", Sel(a, b, c));
+        Click(At(b), ctrl: true); Check("Ctrl takes the whole group away", Sel(c));
+        Click(At(b), alt: true); Check("Alt reaches one member", Sel(b));
+        Click(At(b)); Check("which stays selected on its own", Sel(b));
+        Click(empty);
+        var undo1 = GroupOps.Capture(m, st);
+        var g2 = GroupOps.Group(m, st, new[] { a, b, c }, null, "G2")!;
+        Check("grouping a whole group nests it", g1.Parent == g2 && m.GroupOf(c) == g2 && m.GroupOf(a) == g1);
+        Click(At(a)); Check("the outermost is selected", Sel(a, b, c));
+        Check("double click goes in", v.Open(At(a)) && v.Entered == g2 && Sel(a, b));
+        Check("and further in", v.Open(At(a)) && v.Entered == g1 && Sel(a));
+        Click(At(b)); Check("members one by one inside", Sel(b));
+        Click(At(e)); Check("clicking outside leaves", v.Entered == null && Sel(e));
+        Check("a single object has nothing to enter", !v.Open(At(e)));
+        v.Press(new Point(5, 200), false, false); v.DragTo(new Point(400, 450), false, false); v.Release();
+        Check("box-select takes the whole group", Sel(a, b, c));
+        d.Layer = 6; m.SetGroup(d, g2); v.LockedLayers[6] = true;
+        Click(empty); Click(At(a)); Check("locked members are left out", Sel(a, b, c));
+        v.LockedLayers[6] = false; m.SetGroup(d, null);
+
+        // copies
+        var src = new[] { a, b, c };
+        m.SetName(a, "Alpha");
+        var copies = RecordOps.Instantiate(st, src, 0, 300);
+        m.Import(m.Export(st, src), copies, null);
+        st.Records.AddRange(copies);
+        Check("copies get their own nested groups and the names", m.GroupOf(copies[0]) is { Name: "G1", Parent.Name: "G2" } x && x != g1 && x.Parent != g2 && m.GroupOf(copies[2]) == x.Parent && m.NameOf(copies[0]) == "Alpha");
+        Check("part of a group is copied without it", m.Export(st, new[] { c }) == null && m.Export(st, new[] { a })!.Groups.Count == 0);
+        var packed = RecordClipboard.Pack(src, m.Export(st, src)).Concat(new byte[5]).ToArray();
+        Check("clipboard keeps them, and plain reading still works", RecordClipboard.Unpack(packed).Count == 3 && RecordClipboard.UnpackMeta(packed) is { Groups.Count: 2 } mb && mb.Names[0] == "Alpha" && RecordClipboard.UnpackMeta(RecordClipboard.Pack(src)) == null);
+        var pf = System.Text.Json.JsonSerializer.Deserialize<Prefab>(System.Text.Json.JsonSerializer.Serialize(Prefab.From("p", "", "", src, m.Export(st, src)), PrefabLibrary.Json), PrefabLibrary.Json)!;
+        Check("prefabs keep them, old ones have none", pf.Meta is { Groups.Count: 2 } && !System.Text.Json.JsonSerializer.Serialize(Prefab.From("p", "", "", src), PrefabLibrary.Json).Contains("Meta"));
+        foreach (var r in copies) st.Records.Remove(r);
+
+        Check("ungroup moves members one out", GroupOps.Ungroup(m, st, src, null) == 1 && g1.Parent == null && m.GroupOf(c) == null && m.GroupOf(a) == g1);
+        undo1(); Check("undo restores", m.GroupOf(a) == g1 && m.GroupOf(c) == null && g1.Parent == null);
+        GroupOps.Group(m, st, new[] { b, c }, null, "G3");
+        Check("part of a group changes group", m.GroupOf(b)!.Name == "G3" && m.GroupOf(a) == g1);
+        st.Records.Remove(a); v.RefreshOrder();
+        Check("an empty group is gone", !m.LiveGroups(st).Contains(g1));
+        st.Records.Insert(0, a); v.RefreshOrder();
+        Check("and returns with its member", m.LiveGroups(st).Contains(g1));
+        GroupOps.RemoveFromGroup(m, new[] { a }); Check("remove from group", m.GroupOf(a) == null);
+        v.LockedLayers[6] = true;
+        StageRecord? picked = null; v.Selection.Clear();
+        v.BeginPick(x => picked = x); v.Press(At(d), false, false); v.Release();
+        Check("a script reference can be picked on a locked layer", picked == d && Sel()); v.LockedLayers[6] = false;
+        undo0(); Check("undo to the start", st.Records.All(r => m.GroupOf(r) == null));
         return bad;
     }
 

@@ -12,10 +12,12 @@ public sealed class Prefab
     public string Category { get; set; } = "";
     public string Note { get; set; } = "";
     public List<string> Records { get; set; } = new();     // base64(deflate(3441 bytes))
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public MetaBlock? Meta { get; set; }                   // names and groups, if any
 
-    public static Prefab From(string name, string category, string note, IReadOnlyList<StageRecord> recs)
+    public static Prefab From(string name, string category, string note, IReadOnlyList<StageRecord> recs, MetaBlock? meta = null)
     {
-        var p = new Prefab { Name = name, Category = category, Note = note };
+        var p = new Prefab { Name = name, Category = category, Note = note, Meta = meta };
         foreach (var r in recs)
         {
             var c = r.Clone();
@@ -126,7 +128,7 @@ public sealed class PrefabLibrary
 
     public void Edit(Prefab old, string name, string category, string note)
     {
-        var p = new Prefab { Name = name, Category = category, Note = note, Records = old.Records };
+        var p = new Prefab { Name = name, Category = category, Note = note, Records = old.Records, Meta = old.Meta };
         if (!Same(old.Name, name))
         {
             user.Prefabs.Remove(old);
