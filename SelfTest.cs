@@ -48,6 +48,7 @@ static class SelfTest
             failures += TestView(L);
             failures += TestPicking(L, new AssetLibrary());
             failures += TestAnimation(L, new AssetLibrary(), outDir);
+            failures += TestGif(L, new AssetLibrary(), outDir);
             failures += TestEditing(L, lib: new AssetLibrary(), outDir);
             failures += TestScripts(L, outDir);
 
@@ -153,6 +154,73 @@ static class SelfTest
         File.WriteAllLines(Path.Combine(outDir, "anime_survey.txt"), report);
         L($"anime: {seqs} sequences, {moving} animated, {empty} draw nothing, {wild} samples over 20000 units, {sw.ElapsedMilliseconds} ms");
         Check("all numbers finite", missing == 0);
+        return bad;
+    }
+
+    /// <summary>GIF encoder round trip through GDI+, and exported sequences.</summary>
+    static int TestGif(Action<string> L, AssetLibrary lib, string outDir)
+    {
+        int bad = 0;
+        void Check(string what, bool ok) { L($"gif: {what}: {(ok ? "OK" : "FAIL")}"); if (!ok) bad++; }
+
+        // noise fills the LZW table many times over; every length near the code-width steps is tried too
+        var pal = new byte[768];
+        for (int i = 0; i < 256; i++) { pal[i * 3] = (byte)i; pal[i * 3 + 1] = (byte)(255 - i); pal[i * 3 + 2] = (byte)(i * 7); }
+        bool Same(int w, int h, List<byte[]> frames, bool transparent)
+        {
+            var ms = new MemoryStream();
+            using var gif = new GifWriter(ms, w, h, pal, transparent);
+            foreach (var f in frames) gif.Add(f, 2);
+            gif.Finish();
+            ms.Position = 0;
+            using var img = new Bitmap(ms);
+            if (img.GetFrameCount(FrameDimension.Time) != frames.Count) return false;
+            for (int n = 0; n < frames.Count; n++)
+            {
+                img.SelectActiveFrame(FrameDimension.Time, n);
+                using var copy = new Bitmap(img);
+                for (int i = 0; i < w * h; i++)
+                {
+                    var c = copy.GetPixel(i % w, i / w); int v = frames[n][i];
+                    if (v == 0 ? c.A != 0 : c.A != 255 || c.R != pal[v * 3] || c.G != pal[v * 3 + 1] || c.B != pal[v * 3 + 2]) return false;
+                }
+            }
+            return true;
+        }
+        var rnd = new Random(1);
+        byte[] Noise(int n, int lo) => Enumerable.Range(0, n).Select(_ => (byte)rnd.Next(lo, 256)).ToArray();
+        var f0 = Noise(150 * 101, 1); var f1 = (byte[])f0.Clone();
+        for (int i = 2000; i < 4000; i++) f1[i] = (byte)(1 + i % 5);
+        Check("noise and partial frames", Same(150, 101, new() { f0, f1, f0 }, false));
+        Check("every short length", Enumerable.Range(1, 800).All(n => Same(n, 1, new() { Noise(n, 1) }, false)));
+        Check("transparent frames", Same(40, 30, new() { Noise(1200, 0).Select((b, i) => i % 40 < 9 ? (byte)0 : b).ToArray(), new byte[1200], Noise(1200, 0) }, true));
+
+        var sp = lib.GetAnime("gi3010")!;
+        var x = new GifExporter(lib, sp, 9000);
+        Check($"loop found (every {x.Period} from {x.LoopStart})", x.Repeats && x.Seamless && x.Period == 20);
+        int short_ = 0;
+        foreach (int d in new[] { 2, 3, 5, 10 })
+        {
+            var s = x.Schedule(new GifOptions { Delay = d });
+            if (s.Sum(q => q.Delay) != 33 || s.Any(q => q.Delay < d)) short_++;
+        }
+        Check("duration matches the game at every rate", short_ == 0);
+        foreach (var o in new[] { new GifOptions { LongestSide = 200 }, new GifOptions { LongestSide = 200, Background = null } })
+        {
+            var path = Path.Combine(outDir, $"gi3010_9000{(o.Background == null ? "_t" : "")}.gif");
+            x.Export(path, o);
+            using var img = new Bitmap(path);
+            Check($"export{(o.Background == null ? ", transparent" : "")}", img.Size == x.OutputSize(o) && Math.Max(img.Width, img.Height) == 200
+                && img.GetFrameCount(FrameDimension.Time) > 1 && !File.Exists(path + ".part"));
+        }
+        using (var stop = new CancellationTokenSource())
+        {
+            stop.Cancel();
+            var path = Path.Combine(outDir, "cancelled.gif");
+            bool thrown = false;
+            try { x.Export(path, new GifOptions(), null, stop.Token); } catch (OperationCanceledException) { thrown = true; }
+            Check("cancelling leaves nothing behind", thrown && !File.Exists(path) && !File.Exists(path + ".part"));
+        }
         return bad;
     }
 

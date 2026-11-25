@@ -27,6 +27,7 @@ public sealed class AnimePreview : UserControl
     readonly Canvas canvas = new() { Dock = DockStyle.Fill, BackColor = SpriteImage.PreviewBack };
     readonly Button play = new() { Dock = DockStyle.Left, Width = 64 };
     readonly Button restart = new() { Dock = DockStyle.Left, Width = 64, Text = "Restart" };
+    readonly Button gif = new() { Dock = DockStyle.Right, Width = 64, Text = "GIF...", Enabled = false };
     readonly TrackBar bar = new() { Dock = DockStyle.Fill, TickStyle = TickStyle.None, AutoSize = false };
     readonly Label status = new() { Dock = DockStyle.Bottom, Height = 38, Padding = new Padding(4, 2, 4, 2) };
     readonly System.Windows.Forms.Timer timer = new() { Interval = 15 };
@@ -41,12 +42,13 @@ public sealed class AnimePreview : UserControl
     {
         this.assets = assets;
         var controls = new Panel { Dock = DockStyle.Bottom, Height = 30 };
-        controls.Controls.Add(bar); controls.Controls.Add(restart); controls.Controls.Add(play);
+        controls.Controls.Add(bar); controls.Controls.Add(gif); controls.Controls.Add(restart); controls.Controls.Add(play);
         Controls.Add(canvas); Controls.Add(controls); Controls.Add(status);
         canvas.Paint += (_, e) => PaintFrame(e.Graphics);
         canvas.Resize += (_, _) => dirty = true;
         play.Click += (_, _) => SetPlaying(!playing);
         restart.Click += (_, _) => { raw = 0; clock.Restart(); dirty = true; SetPlaying(true); };
+        gif.Click += (_, _) => ExportGif();
         bar.ValueChanged += (_, _) =>
         {
             if (settingBar) return;
@@ -72,6 +74,7 @@ public sealed class AnimePreview : UserControl
         var a = anime == null ? null : assets.GetAnime(anime);
         frame?.Dispose(); frame = null;
         clip = a != null && a.Seqs.TryGetValue(seq, out var info) ? new Clip { Anime = a, Seq = seq, Info = info } : null;
+        gif.Enabled = clip != null;
         raw = 0; clock.Restart(); dirty = true;
         int len = clip?.Info.Length ?? 0;
         settingBar = true;
@@ -80,6 +83,15 @@ public sealed class AnimePreview : UserControl
         SetPlaying(true);
         status.Text = "";
         canvas.Invalidate();
+    }
+
+    void ExportGif()
+    {
+        if (clip is not { } c) return;
+        bool was = playing;
+        SetPlaying(false);
+        using (var dlg = new GifExportDialog(assets, c.Anime, c.Seq)) dlg.ShowDialog(FindForm());
+        SetPlaying(was);
     }
 
     void SetPlaying(bool on)
