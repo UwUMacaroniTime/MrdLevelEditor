@@ -15,7 +15,7 @@ public sealed class MapDatabase
     {
         try
         {
-            var d = File.ReadAllBytes(Path.Combine(GamePaths.Root, "romfs", "Data", "Database", "Map.dat"));
+            var d = File.ReadAllBytes(GamePaths.MapDatabase);
             int I(int o) => BinaryPrimitives.ReadInt32LittleEndian(d.AsSpan(o));
             int stride = I(0), count = I(4);
             for (int i = 0, o = 12; i < count && stride >= 0x54 && o + stride <= d.Length; i++, o += stride)

@@ -23,12 +23,12 @@ static class Program
         }
         if (!GamePaths.TryInit())
         {
-            using var dlg = new FolderBrowserDialog { Description = "Select the game_data folder (the one containing romfs\\ and tools\\)" };
+            using var dlg = new FolderBrowserDialog { Description = "Select the game's root folder (the one containing game_data\\)" };
             while (true)
             {
                 if (dlg.ShowDialog() != DialogResult.OK) return;
                 if (GamePaths.IsRoot(dlg.SelectedPath)) { GamePaths.Set(dlg.SelectedPath); break; }
-                MessageBox.Show("That folder does not contain romfs\\Data\\Anime\\Anime_EN.dat.");
+                MessageBox.Show("That folder does not contain game_data\\romfs\\Data\\Anime\\Anime_EN.dat.");
             }
         }
         AssetLibrary assets;

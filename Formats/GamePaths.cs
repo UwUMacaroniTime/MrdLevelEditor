@@ -1,15 +1,21 @@
 namespace MrdLevelEditor.Formats;
 
-/// <summary>Locates the game_data folder (the one containing romfs/) and the helper tools.</summary>
+/// <summary>
+/// Locates the game's root folder (the one containing game_data/) and the helper tools.
+/// Expected install: the editor and ykcmp.exe in ROOT/modtools, game files in ROOT/game_data/romfs.
+/// </summary>
 public static class GamePaths
 {
     public static string Root { get; private set; } = "";
 
-    public static string AnimeDat => Path.Combine(Root, "romfs", "Data", "Anime", "Anime_EN.dat");
-    public static string MapDir => Path.Combine(Root, "romfs", "Data", "Map");
-    public static string TextureCache => Path.Combine(Root, "extracted", "textures");
-    public static string ScriptDir => Path.Combine(Root, "extracted", "script");
-    public static string Ykcmp => Path.Combine(Root, "tools", "ykcmp.exe");
+    static string GameData => Path.Combine(Root, "game_data");
+    static string RomData => Path.Combine(GameData, "romfs", "Data");
+    public static string AnimeDat => AnimeDatIn(Root);
+    public static string MapDir => Path.Combine(RomData, "Map");
+    public static string MapDatabase => Path.Combine(RomData, "Database", "Map.dat");
+    public static string TextureCache => Path.Combine(GameData, "extracted", "textures");
+    public static string ScriptDir => Path.Combine(GameData, "extracted", "script");
+    public static string Ykcmp => Path.Combine(Root, "modtools", "ykcmp.exe");
 
     static string SettingsFile => Path.Combine(AppContext.BaseDirectory, "gameroot.txt");
 
@@ -27,7 +33,9 @@ public static class GamePaths
     }
 
     public static bool IsRoot(string dir) =>
-        !string.IsNullOrEmpty(dir) && File.Exists(Path.Combine(dir, "romfs", "Data", "Anime", "Anime_EN.dat"));
+        !string.IsNullOrEmpty(dir) && File.Exists(AnimeDatIn(dir));
+
+    static string AnimeDatIn(string root) => Path.Combine(root, "game_data", "romfs", "Data", "Anime", "Anime_EN.dat");
 
     public static void Set(string dir)
     {

@@ -422,7 +422,7 @@ public sealed class MapView : Control
         g.Clear(BackColor);
         if (Stage == null)
         {
-            TextRenderer.DrawText(g, "File > Open stage... (romfs/Data/Map/StageXXXX.dat or a .dec)", Font, ClientRectangle, Color.Gray);
+            TextRenderer.DrawText(g, "File > Open stage... (game_data/romfs/Data/Map/StageXXXX.dat or a .dec)", Font, ClientRectangle, Color.Gray);
             return;
         }
         g.InterpolationMode = zoom < 0.2f ? InterpolationMode.Bilinear : InterpolationMode.HighQualityBilinear;
