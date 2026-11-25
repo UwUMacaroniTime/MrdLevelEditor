@@ -4,7 +4,8 @@ using MrdLevelEditor.Formats;
 
 namespace MrdLevelEditor.Editor;
 
-public enum ObjKind { Special = 0, Actor = 1, Area = 2, Tile = 6, Region = 7 }
+// RopeJoint and PulleyJoint seem to go unused and I'm unsure if they even still work
+public enum ObjKind { Special = 0, Actor = 1, Area = 2, RopeJoint = 3, PulleyJoint = 4, Particle = 5, Tile = 6, Region = 7 }
 public enum ObjClass { Generic = 0, Enemy = 1, Goal = 2, ActionStage = 3, Water = 4, DreamPower = 5 }
 public enum HitShape { None = 0, RectArea = 1, QuadArea = 2, AnimeShape = 3 }
 public enum PhysBody { StaticSolid = 0, Dynamic = 1, StaticSensor = 2, DynamicSensor = 3, OneWayPlatform = 4, Kinematic = 5 }
@@ -28,15 +29,15 @@ public sealed class RecordProxy
     public void SetAnimeSeq(string anime, int seq) => Edit("Anime/seq", x => { x.AnimeName = anime; x.Seq = seq; });
 
     const string CId = "1. Identity", CVis = "2. Appearance", CPos = "3. Placement", CPhys = "4. Physics",
-                 CGame = "5. Gameplay", CUnk = "6. Unknown / editor-only";
+                 CGame = "5. Gameplay", CUnk = "6. Unused";
 
     [Category(CId), Description("Record key used by GimmickCreate / MapGetGimmick / script args. 1 = boss camera view area, 2 = player start.")]
     public uint Id { get => r.Id; set => Edit("Id", x => x.Id = value); }
     [Category(CId), Description("Stage number (should match the file).")]
     public uint Stage { get => r.Stage; set => Edit("Stage", x => x.Stage = value); }
-    [Category(CId), Description("6 static tile (render only, no object), 1 animated actor, 2 invisible physics area built from the hit quad, 7 region rect, 0 special.")]
+    [Category(CId), Description("6 static tile (render only, no object), 1 animated actor, 2 invisible physics area built from the hit quad, 3 rope joint, 4 pulley joint, 5 particle (3-5 appear in no shipped stage), 7 region rect, 0 special.")]
     public ObjKind Kind { get => (ObjKind)r.Kind; set => Edit("Kind", x => x.Kind = (int)value); }
-    [Category(CId), Description("C++ class chosen at spawn (1 enemy, 4 water, anything else generic).")]
+    [Category(CId), Description("Official category: 0 none, 1 enemy, 2 goal, 3 action stage, 4 water, 5 dream power. C++ class chosen at spawn: 1 enemy, 4 water, anything else generic.")]
     public ObjClass Class { get => (ObjClass)r.Class; set => Edit("Class", x => x.Class = (int)value); }
     [Category(CId), DisplayName("Hit kind"), Description("Editor tag for the hit shape: none, rect area, quad area (free corners), or the anime's own shape. The game ignores it; used here for grouping and View > Hit kinds.")]
     public HitShape HitKind { get => (HitShape)r.HitKind; set => Edit("Hit kind", x => x.HitKind = (int)value); }
@@ -93,24 +94,24 @@ public sealed class RecordProxy
     [Category(CPhys)] public int Density { get => r.Density; set => Edit("Density", x => x.Density = value); }
     [Category(CPhys), DisplayName("Restitution %")] public int Restitution { get => r.Restitution; set => Edit("Restitution", x => x.Restitution = value); }
     [Category(CPhys), Description("Allow the physics body to rotate (Barrel).")] public bool Rotatable { get => r.Rotatable; set => Edit("Rotatable", x => x.Rotatable = value); }
-    [Category(CPhys), DisplayName("Collision category"), TypeConverter(typeof(HexUShortConverter)),
+    [Category(CPhys), DisplayName("Collision category"), TypeConverter(typeof(HexUIntConverter)),
      Description("Box2D categoryBits: 0x04 terrain, 0x02 enemy/sensor, 0x08 water, 0x10 DreamPower, 0x20 wind, 0x8000 player/barrel.")]
-    public ushort CollCategory { get => r.CollCategory; set => Edit("Collision category", x => x.CollCategory = value); }
-    [Category(CPhys), DisplayName("Collision mask"), TypeConverter(typeof(HexUShortConverter))]
-    public ushort CollMask { get => r.CollMask; set => Edit("Collision mask", x => x.CollMask = value); }
+    public uint CollCategory { get => r.CollCategory; set => Edit("Collision category", x => x.CollCategory = value); }
+    [Category(CPhys), DisplayName("Collision mask"), TypeConverter(typeof(HexUIntConverter))]
+    public uint CollMask { get => r.CollMask; set => Edit("Collision mask", x => x.CollMask = value); }
 
     [Category(CGame), Description("Hit points; negative = immortal.")] public int Hp { get => r.Hp; set => Edit("HP", x => x.Hp = value); }
     [Category(CGame)] public bool Damageable { get => r.Damageable; set => Edit("Damageable", x => x.Damageable = value); }
     [Category(CGame), DisplayName("Always update"), Description("Keep updating when off-screen.")] public bool AlwaysUpdate { get => r.AlwaysUpdate; set => Edit("Always update", x => x.AlwaysUpdate = value); }
 
-    [Category(CUnk), DisplayName("0x71")] public int Unk71 { get => r.Unk71; set => Edit("0x71", x => x.Unk71 = value); }
-    [Category(CUnk), DisplayName("0x75")] public int Unk75 { get => r.Unk75; set => Edit("0x75", x => x.Unk75 = value); }
-    [Category(CUnk), DisplayName("0x81")] public int Unk81 { get => r.Unk81; set => Edit("0x81", x => x.Unk81 = value); }
-    [Category(CUnk), DisplayName("0x94")] public int Unk94 { get => r.Unk94; set => Edit("0x94", x => x.Unk94 = value); }
-    [Category(CUnk), DisplayName("0x98")] public int Unk98 { get => r.Unk98; set => Edit("0x98", x => x.Unk98 = value); }
+    [Category(CUnk), DisplayName("Rotation limit min"), Description("No reads found in the game code; appears inert.")] public int RotLimitMin { get => r.RotLimitMin; set => Edit("Rotation limit min", x => x.RotLimitMin = value); }
+    [Category(CUnk), DisplayName("Rotation limit max"), Description("No reads found in the game code; appears inert.")] public int RotLimitMax { get => r.RotLimitMax; set => Edit("Rotation limit max", x => x.RotLimitMax = value); }
+    [Category(CUnk), DisplayName("Friction"), Description("No reads found in the game code; appears inert.")] public int Friction { get => r.Friction; set => Edit("Friction", x => x.Friction = value); }
+    [Category(CUnk), DisplayName("Knockback power"), Description("No reads found in the game code; appears inert.")] public int KnockBackPower { get => r.KnockBackPower; set => Edit("Knockback power", x => x.KnockBackPower = value); }
+    [Category(CUnk), DisplayName("Knockback angle"), Description("No reads found in the game code; appears inert.")] public int KnockBackAngle { get => r.KnockBackAngle; set => Edit("Knockback angle", x => x.KnockBackAngle = value); }
 }
 
-public sealed class HexUShortConverter : TypeConverter
+public sealed class HexUIntConverter : TypeConverter
 {
     public override bool CanConvertFrom(ITypeDescriptorContext? c, Type t) => t == typeof(string) || base.CanConvertFrom(c, t);
     public override object? ConvertFrom(ITypeDescriptorContext? c, CultureInfo? ci, object v)
@@ -119,12 +120,12 @@ public sealed class HexUShortConverter : TypeConverter
         {
             s = s.Trim();
             return s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
-                ? ushort.Parse(s[2..], NumberStyles.HexNumber) : ushort.Parse(s);
+                ? uint.Parse(s[2..], NumberStyles.HexNumber) : uint.Parse(s);
         }
         return base.ConvertFrom(c, ci, v);
     }
     public override object? ConvertTo(ITypeDescriptorContext? c, CultureInfo? ci, object? v, Type t) =>
-        t == typeof(string) && v is ushort u ? $"0x{u:X4}" : base.ConvertTo(c, ci, v, t);
+        t == typeof(string) && v is uint u ? $"0x{u:X4}" : base.ConvertTo(c, ci, v, t);
 }
 
 public sealed class AnimeNameConverter : StringConverter

@@ -4,7 +4,7 @@ using System.Text;
 namespace MrdLevelEditor.Formats;
 
 /// <summary>
-/// One 3441-byte stage record ("gimmick"). Field layout documented in tools/stage_dump.py.
+/// One 3441-byte stage record ("gimmick"). Official struct: stcMapGimmick; see extracted/docs/level_editing_findings.md.
 /// The raw bytes are kept and patched in place so unknown/padding bytes survive a round trip.
 /// </summary>
 public sealed class StageRecord
@@ -20,8 +20,6 @@ public sealed class StageRecord
     void I32(int o, int v) => BinaryPrimitives.WriteInt32LittleEndian(Data.AsSpan(o), v);
     uint U32(int o) => BinaryPrimitives.ReadUInt32LittleEndian(Data.AsSpan(o));
     void U32(int o, uint v) => BinaryPrimitives.WriteUInt32LittleEndian(Data.AsSpan(o), v);
-    ushort U16(int o) => BinaryPrimitives.ReadUInt16LittleEndian(Data.AsSpan(o));
-    void U16(int o, ushort v) => BinaryPrimitives.WriteUInt16LittleEndian(Data.AsSpan(o), v);
 
     string Str(int o, int n) { int z = Array.IndexOf(Data, (byte)0, o, n); return Encoding.Latin1.GetString(Data, o, (z < 0 ? o + n : z) - o); }
     void Str(int o, int n, string v)
@@ -53,19 +51,19 @@ public sealed class StageRecord
     public int ScaleY { get => I32(0x68); set => I32(0x68, value); }
     public bool Rotatable { get => Data[0x6C] != 0; set => Data[0x6C] = (byte)(value ? 1 : 0); }
     public int Rotation { get => I32(0x6D); set => I32(0x6D, value); }
-    public int Unk71 { get => I32(0x71); set => I32(0x71, value); }
-    public int Unk75 { get => I32(0x75); set => I32(0x75, value); }
+    public int RotLimitMin { get => I32(0x71); set => I32(0x71, value); }
+    public int RotLimitMax { get => I32(0x75); set => I32(0x75, value); }
     public int BodyType { get => I32(0x79); set => I32(0x79, value); }
     public int Density { get => I32(0x7D); set => I32(0x7D, value); }
-    public int Unk81 { get => I32(0x81); set => I32(0x81, value); }
+    public int Friction { get => I32(0x81); set => I32(0x81, value); }
     public int Restitution { get => I32(0x85); set => I32(0x85, value); }
     public bool SpawnOnLoad { get => Data[0x89] != 0; set => Data[0x89] = (byte)(value ? 1 : 0); }
     public bool Visible { get => Data[0x8A] != 0; set => Data[0x8A] = (byte)(value ? 1 : 0); }
     public int Rhythm { get => I32(0x8B); set => I32(0x8B, value); }
     public bool Damageable { get => Data[0x8F] != 0; set => Data[0x8F] = (byte)(value ? 1 : 0); }
     public int Hp { get => I32(0x90); set => I32(0x90, value); }
-    public int Unk94 { get => I32(0x94); set => I32(0x94, value); }
-    public int Unk98 { get => I32(0x98); set => I32(0x98, value); }
+    public int KnockBackPower { get => I32(0x94); set => I32(0x94, value); }
+    public int KnockBackAngle { get => I32(0x98); set => I32(0x98, value); }
     public byte ColorB { get => Data[0x9C]; set => Data[0x9C] = value; }
     public byte ColorG { get => Data[0x9D]; set => Data[0x9D] = value; }
     public byte ColorR { get => Data[0x9E]; set => Data[0x9E] = value; }
@@ -73,9 +71,8 @@ public sealed class StageRecord
     public int Shadow { get => I32(0xA0); set => I32(0xA0, value); }
     public uint AnchorId { get => U32(0xA4); set => U32(0xA4, value); }
     public bool AlwaysUpdate { get => Data[0xA8] != 0; set => Data[0xA8] = (byte)(value ? 1 : 0); }
-    public ushort CollCategory { get => U16(0xA9); set => U16(0xA9, value); }
-    public ushort UnkAB { get => U16(0xAB); set => U16(0xAB, value); }
-    public ushort CollMask { get => U16(0xAD); set => U16(0xAD, value); }
+    public uint CollCategory { get => U32(0xA9); set => U32(0xA9, value); }
+    public uint CollMask { get => U32(0xAD); set => U32(0xAD, value); }
 
     // ---- script slots
     int SlotBase(int s) => ScriptBase + s * ScriptSize;
@@ -111,7 +108,7 @@ public sealed class StageRecord
 
     public static string KindName(int k) => k switch
     {
-        0 => "special", 1 => "actor", 2 => "area", 6 => "tile", 7 => "region", _ => $"kind{k}"
+        0 => "special", 1 => "actor", 2 => "area", 3 => "rope joint", 4 => "pulley joint", 5 => "particle", 6 => "tile", 7 => "region", _ => $"kind{k}"
     };
 
     /// <summary>A blank, sensible record template.</summary>
@@ -120,7 +117,7 @@ public sealed class StageRecord
         var r = new StageRecord(new byte[Size])
         {
             Id = id, Stage = stage, Kind = 2, HitKind = 1, Layer = 5, AnimSpeed = 100, ScaleX = 100, ScaleY = 100,
-            Unk81 = 100, SpawnOnLoad = true, Visible = true, ColorR = 255, ColorG = 255, ColorB = 255, ColorA = 255,
+            Friction = 100, SpawnOnLoad = true, Visible = true, ColorR = 255, ColorG = 255, ColorB = 255, ColorA = 255,
             CollCategory = 0x0004, CollMask = 0xFFFF,
         };
         r.SetCorner(0, 0, 0); r.SetCorner(1, 0, 256); r.SetCorner(2, 256, 0); r.SetCorner(3, 256, 256);
