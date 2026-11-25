@@ -29,7 +29,7 @@ public sealed class MapView : Control
     protected override void OnMouseDoubleClick(MouseEventArgs e)
     {
         base.OnMouseDoubleClick(e);
-        if (e.Button == MouseButtons.Left && Selection.Count == 1) ObjectDoubleClicked?.Invoke(Selection.First());
+        if (e.Button == MouseButtons.Left && Selection.Count == 1 && !pickedOnLastPress) ObjectDoubleClicked?.Invoke(Selection.First());
     }
 
     float zoom = 0.1f;
@@ -37,7 +37,7 @@ public sealed class MapView : Control
     List<StageRecord> order = new();
 
     Point mouseDown, lastMouse;
-    enum Drag { None, Pan, Move, Band, Gizmo, Resize }
+    enum Drag { None, Pan, Move, Band, Gizmo, Resize, Script }
     Drag drag;
     List<(StageRecord R, int X, int Y)> moveStart = new();
     Rectangle band;
@@ -214,10 +214,11 @@ public sealed class MapView : Control
     /// <summary>Esc: put everything back as it was before the current drag.</summary>
     public bool CancelDrag()
     {
-        if (drag is Drag.Gizmo or Drag.Resize) Restore();
+        if (Picking) { EndPick(null); return true; }
+        if (drag is Drag.Gizmo or Drag.Resize or Drag.Script) Restore();
         else if (drag == Drag.Move) foreach (var (r, x, y) in moveStart) { r.X = x; r.Y = y; }
         else return false;
-        drag = Drag.None; part = GizmoPart.None; snapshot = new();
+        drag = Drag.None; part = GizmoPart.None; snapshot = new(); scriptDrag = null;
         Invalidate();
         return true;
     }
@@ -232,6 +233,175 @@ public sealed class MapView : Control
                 g.FillRectangle(Brushes.White, h.P.X - 5, h.P.Y - 5, 10, 10);
                 g.DrawRectangle(Pens.Black, h.P.X - 5, h.P.Y - 5, 10, 10);
             }
+    }
+
+    // ---- script arguments: references and handles
+    public bool ShowScriptRefs = true, ShowScriptGizmos = true;
+    readonly Dictionary<uint, List<(StageRecord From, ArgDef Def)>> incoming = new();
+    ScriptHandle? scriptDrag;
+    Action<StageRecord?>? pick;
+    bool pickedOnLastPress;         // so the second half of a double click doesn't open anything
+    const int MaxArrows = 50;
+
+    public bool Picking => pick != null;
+    public IReadOnlyList<(StageRecord From, ArgDef Def)> IncomingRefs(uint id) =>
+        incoming.TryGetValue(id, out var l) ? l : Array.Empty<(StageRecord, ArgDef)>();
+    /// <summary>The first record with this ID, which is the one the game finds for references.</summary>
+    public StageRecord? ById(uint id) => byId.GetValueOrDefault(id);
+
+    /// <summary>The next click on an object goes to <paramref name="done"/> instead of selecting; null = cancelled.</summary>
+    public void BeginPick(Action<StageRecord?> done)
+    {
+        EndPick(null);
+        CancelDrag();
+        pick = done;
+        Cursor = Cursors.Cross;
+        Focus();
+        Invalidate();
+    }
+
+    public void CancelPick() => EndPick(null);
+
+    void EndPick(StageRecord? r)
+    {
+        if (pick is not { } done) return;
+        pick = null;
+        Cursor = Cursors.Default;
+        Invalidate();
+        done(r);
+    }
+
+    StageRecord? ScriptTarget() => ShowScriptGizmos && Selection.Count == 1 && Selection.First() is var r && Pickable(r) ? r : null;
+
+    List<ScriptHandle> ScriptHandles() => ScriptTarget() is { } r ? ScriptGizmos.For(r, ById, PosOf, zoom) : new();
+
+    /// <summary>Where the knob is drawn. A zero offset sits on the object itself, so it is moved clear of the move gizmo.</summary>
+    Vector2 KnobAt(ScriptHandle h)
+    {
+        var t = ToScreen(h.Tip.X, h.Tip.Y);
+        return Vector2.Distance(t, ToScreen(h.Origin.X, h.Origin.Y)) < 16 ? t + new Vector2(-24, 24) : t;
+    }
+
+    ScriptHandle? ScriptHit(Point p) =>
+        ScriptHandles().FirstOrDefault(h => Vector2.Distance(KnobAt(h), new(p.X, p.Y)) <= 8);
+
+    void DragScript(Point p, bool shift)
+    {
+        Restore();
+        var h = scriptDrag!;
+        var by = new Vector2(p.X - mouseDown.X, p.Y - mouseDown.Y) / zoom;
+        if (by == Vector2.Zero) return;         // a click must not snap the value
+        ScriptGizmos.Drag(snapshot[0].R, h, h.Tip + by, shift ? 1 : Math.Max(1, Snap), zoom);
+    }
+
+    static Color RefColor(ArgDef d)
+    {
+        try { if (d.Color.Length > 0) return ColorTranslator.FromHtml(d.Color); }
+        catch (Exception) { /* not a colour: use the default (FromHtml wraps its errors in plain Exception) */ }
+        return Color.FromArgb(255, 60, 60);
+    }
+
+    /// <summary>Where arrows meet an object: the middle of an area (its position is usually a corner).</summary>
+    Vector2 RefPoint(StageRecord r)
+    {
+        if (!IsArea(r) || !r.HasQuad) return ScreenPos(r);
+        var q = QuadScreen(r);
+        return new(q.Average(p => p.X), q.Average(p => p.Y));
+    }
+
+    void DrawRefs(Graphics g)
+    {
+        int left = MaxArrows;
+        using var font = new Font("Segoe UI", 8f);
+        foreach (var r in Selection)
+        {
+            var from = RefPoint(r);
+            int missing = 0;
+            foreach (var group in RecordOps.RefsOf(r).GroupBy(x => x.Id))
+            {
+                if (left-- <= 0) return;
+                var refs = group.ToList();
+                var label = string.Join(", ", refs.Select(x => x.Def.Label.Length > 0 ? x.Def.Label : x.Def.Name).Distinct());
+                if (ById(group.Key) is { } to) DrawArrow(g, font, from, RefPoint(to), RefColor(refs[0].Def), false, label);
+                else
+                {
+                    using var pen = new Pen(Color.OrangeRed, 2);
+                    var c = from + new Vector2(0, -24 - 18 * missing++);
+                    g.DrawLine(pen, c.X - 6, c.Y - 6, c.X + 6, c.Y + 6); g.DrawLine(pen, c.X - 6, c.Y + 6, c.X + 6, c.Y - 6);
+                    TextRenderer.DrawText(g, $"missing {group.Key} ({label})", font, new Point((int)c.X + 10, (int)c.Y - 8), Color.OrangeRed);
+                }
+            }
+            if (ById(r.Id) != r) continue;       // a duplicate ID: references reach the other one
+            foreach (var (source, def) in IncomingRefs(r.Id).DistinctBy(x => x.From))
+            {
+                if (source == r || Selection.Contains(source)) continue;     // already drawn as outgoing
+                if (left-- <= 0) return;
+                DrawArrow(g, font, RefPoint(source), from, Color.FromArgb(150, RefColor(def)), true, $"{source.Id}");
+            }
+        }
+    }
+
+    void DrawArrow(Graphics g, Font font, Vector2 a, Vector2 b, Color col, bool dashed, string label)
+    {
+        using var pen = new Pen(col, dashed ? 1.5f : 2.5f);
+        if (dashed) pen.DashStyle = DashStyle.Dash;
+        var d = b - a;
+        float len = d.Length();
+        Vector2 text;
+        if (len < 12)
+        {
+            g.DrawEllipse(pen, a.X - 14, a.Y - 34, 28, 28);
+            text = a + new Vector2(16, -30);
+        }
+        else
+        {
+            d /= len;
+            var tip = b - d * 8;
+            var side = new Vector2(-d.Y, d.X) * 6;
+            var back = tip - d * 12;
+            g.DrawLine(pen, a.X, a.Y, back.X, back.Y);
+            using var br = new SolidBrush(col);
+            g.FillPolygon(br, new[] { new PointF(tip.X, tip.Y), new PointF(back.X + side.X, back.Y + side.Y), new PointF(back.X - side.X, back.Y - side.Y) });
+            text = (a + b) / 2 + new Vector2(4, 4);
+        }
+        if (label.Length > 0) TextRenderer.DrawText(g, label, font, new Point((int)text.X, (int)text.Y), Color.FromArgb(255, col), BackColor);
+    }
+
+    void DrawScriptHandles(Graphics g)
+    {
+        var handles = ScriptHandles();
+        if (handles.Count == 0) return;
+        var r = ScriptTarget()!;
+        using var pen = new Pen(Color.FromArgb(80, 230, 230), 2);
+        using var ghost = new Pen(Color.FromArgb(170, 80, 230, 230), 1) { DashStyle = DashStyle.Dash };
+        using var font = new Font("Segoe UI", 8f);
+        foreach (var h in handles)
+        {
+            Vector2 o = ToScreen(h.Origin.X, h.Origin.Y), t = ToScreen(h.Tip.X, h.Tip.Y), knob = KnobAt(h);
+            if (h.Def.Type == "rotation")
+            {
+                float rad = ScriptGizmos.RingRadius, sweep = MathF.IEEERemainder(h.Angle - h.BaseAngle, 360);
+                g.DrawEllipse(ghost, o.X - rad, o.Y - rad, rad * 2, rad * 2);
+                if (Math.Abs(sweep) > .01f) g.DrawArc(pen, o.X - rad, o.Y - rad, rad * 2, rad * 2, h.BaseAngle, sweep);
+                if (h.Def.Mirror)
+                {
+                    var flip = Gizmo.Axes(180 - h.Angle).X * rad;
+                    g.DrawLine(ghost, o.X, o.Y, o.X + flip.X, o.Y + flip.Y);
+                }
+            }
+            g.DrawLine(h.Def.Type == "point" ? ghost : pen, o.X, o.Y, knob.X, knob.Y);
+            if (h.Def.Type is "offset" or "point")
+            {
+                // where the moved object ends up
+                var moved = ScriptGizmos.Target(r, h.Slot, h.Def.Type == "offset" ? h.Def.Origin : "self", ById) ?? r;
+                var b = ScreenBounds(moved);
+                var by = t - ScreenPos(moved);
+                g.DrawRectangle(ghost, b.X + by.X, b.Y + by.Y, b.Width, b.Height);
+            }
+            g.FillEllipse(Brushes.Black, knob.X - 7, knob.Y - 7, 14, 14);
+            g.DrawEllipse(pen, knob.X - 6, knob.Y - 6, 12, 12);
+            TextRenderer.DrawText(g, h.Text, font, new Point((int)knob.X + 10, (int)knob.Y + 6), Color.FromArgb(80, 230, 230), BackColor);
+        }
     }
 
     // ---- dropping prefabs
@@ -274,7 +444,8 @@ public sealed class MapView : Control
         Stage = s;
         mapDb = MapDatabase.ForStage(s?.StageNumber ?? 0);
         Selection.Clear();
-        moveStart = new(); drag = Drag.None; part = GizmoPart.None; snapshot = new();
+        moveStart = new(); drag = Drag.None; part = GizmoPart.None; snapshot = new(); scriptDrag = null;
+        EndPick(null);
         RefreshOrder();
         FrameAll();
         SelectionChanged?.Invoke();
@@ -282,9 +453,17 @@ public sealed class MapView : Control
 
     public void RefreshOrder()
     {
-        byId.Clear();
+        byId.Clear(); incoming.Clear();
         if (Stage == null) { order = new(); Invalidate(); return; }
-        foreach (var r in Stage.Records) byId.TryAdd(r.Id, r);
+        foreach (var r in Stage.Records)
+        {
+            byId.TryAdd(r.Id, r);
+            foreach (var x in RecordOps.RefsOf(r))
+            {
+                if (!incoming.TryGetValue(x.Id, out var from)) incoming[x.Id] = from = new();
+                from.Add((r, x.Def));
+            }
+        }
         var idx = new Dictionary<StageRecord, int>();
         for (int i = 0; i < Stage.Records.Count; i++) idx[Stage.Records[i]] = i;
         order = Stage.Records.OrderBy(r => r.Layer).ThenBy(r => r.ZOffset).ThenBy(r => idx[r]).ToList();
@@ -470,6 +649,8 @@ public sealed class MapView : Control
                 g.DrawLine(Pens.Yellow, c.X - 6, c.Y, c.X + 6, c.Y);
                 g.DrawLine(Pens.Yellow, c.X, c.Y - 6, c.X, c.Y + 6);
             }
+        if (ShowScriptRefs) DrawRefs(g);
+        if (ShowScriptGizmos) DrawScriptHandles(g);
         DrawGizmo(g);
         if (drag == Drag.Band)
         {
@@ -604,6 +785,7 @@ public sealed class MapView : Control
     protected override void OnMouseDown(MouseEventArgs e)
     {
         Focus();
+        if (e.Clicks < 2) pickedOnLastPress = Picking;
         mouseDown = lastMouse = e.Location;
         if (Stage == null) return;
         if (e.Button == MouseButtons.Middle || e.Button == MouseButtons.Right) { drag = Drag.Pan; return; }
@@ -616,6 +798,12 @@ public sealed class MapView : Control
     public void Press(Point at, bool ctrl, bool alt)
     {
         mouseDown = at;
+        if (Picking)
+        {
+            var (under, underFaint) = HitsAt(at);
+            if (under.Concat(underFaint).FirstOrDefault() is { } target) EndPick(target);
+            return;
+        }
         if (!ctrl && !alt)
         {
             int h = HandleHit(at);
@@ -624,6 +812,13 @@ public sealed class MapView : Control
                 resizeHandle = h;
                 Snapshot(new[] { ResizeTarget()! });
                 drag = Drag.Resize;
+                return;
+            }
+            if (ScriptHit(at) is { } sh)
+            {
+                scriptDrag = sh;
+                Snapshot(Selection);
+                drag = Drag.Script;
                 return;
             }
             var hitPart = GizmoHit(at);
@@ -667,14 +862,16 @@ public sealed class MapView : Control
             pan.X -= (e.X - lastMouse.X) / zoom; pan.Y -= (e.Y - lastMouse.Y) / zoom;
             Invalidate();
         }
-        else if (drag == Drag.None) Cursor = Stage != null && (HandleHit(e.Location) >= 0 || GizmoHit(e.Location) != GizmoPart.None) ? Cursors.Hand : Cursors.Default;
+        else if (Picking) Cursor = Cursors.Cross;
+        else if (drag == Drag.None) Cursor = Stage != null && (HandleHit(e.Location) >= 0 || ScriptHit(e.Location) != null || GizmoHit(e.Location) != GizmoPart.None) ? Cursors.Hand : Cursors.Default;
         else DragTo(e.Location, (ModifierKeys & Keys.Shift) != 0, (ModifierKeys & Keys.Alt) != 0);
         lastMouse = e.Location;
     }
 
     public void DragTo(Point e, bool shift, bool alt)
     {
-        if (drag == Drag.Gizmo) { DragGizmo(e, shift); Invalidate(); }
+        if (drag == Drag.Script) { DragScript(e, shift); Invalidate(); }
+        else if (drag == Drag.Gizmo) { DragGizmo(e, shift); Invalidate(); }
         else if (drag == Drag.Resize) { DragResize(e, shift, alt); Invalidate(); }
         else if (drag == Drag.Move)
         {
@@ -700,11 +897,11 @@ public sealed class MapView : Control
 
     public void Release()
     {
-        if (drag is Drag.Gizmo or Drag.Resize)
+        if (drag is Drag.Gizmo or Drag.Resize or Drag.Script)
         {
             var changed = snapshot.Where(s => !s.Before.AsSpan().SequenceEqual(s.R.Data)).Select(s => (s.R, s.Before)).ToList();
-            string what = drag == Drag.Resize ? "Resize area" : dragMode.ToString() + (changed.Count > 1 ? $" {changed.Count} objects" : "");
-            drag = Drag.None; part = GizmoPart.None; snapshot = new();
+            string what = drag == Drag.Resize ? "Resize area" : drag == Drag.Script ? "Script gizmo" : dragMode.ToString() + (changed.Count > 1 ? $" {changed.Count} objects" : "");
+            drag = Drag.None; part = GizmoPart.None; snapshot = new(); scriptDrag = null;
             if (changed.Count > 0) EditCommitted?.Invoke(changed, what);
             Invalidate();
             return;

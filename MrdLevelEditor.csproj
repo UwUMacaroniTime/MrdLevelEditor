@@ -17,6 +17,7 @@
   <ItemGroup>
     <PackageReference Include="BCnEncoder.Net" Version="2.3.0" />
     <EmbeddedResource Include="default_prefabs.json" />
+    <EmbeddedResource Include="default_scripts.json" />
   </ItemGroup>
 
 </Project>

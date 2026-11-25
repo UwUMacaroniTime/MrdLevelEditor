@@ -23,6 +23,7 @@ public sealed class MainForm : Form
     readonly Dictionary<int, (int HitKind, int Count)> headers = new();
     readonly HashSet<int> collapsed = new();
     readonly ComboBox groupBy = new() { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList };
+    const string ParallaxText = "PARALLAX (layer 5 only)";
     bool syncing, spriteDirty, bestCompression;
     ToolStripMenuItem miUndo = null!, miRedo = null!, miParallax = null!;
 
@@ -59,6 +60,15 @@ public sealed class MainForm : Form
         map.ObjectDoubleClicked += r => { if (!string.IsNullOrEmpty(r.AnimeName)) ChangeAnime(); };
         map.CursorWorld += p => stCursor.Text = $"x {p.X:0}  y {p.Y:0}   zoom {map.Zoom:0.###}   {map.LastSpriteMs:0} ms";
         scripts.EditCallback = EditRecord;
+        scripts.FindRecord = map.ById;
+        scripts.GoTo = id => { if (map.ById(id) is { } r) SelectAndFrame(new[] { r }); };
+        scripts.PickRecord = done =>
+        {
+            map.ShowRuntime = true;         // created objects are usually runtime-only, and must be visible to be clicked
+            stMode.Text = "PICK AN OBJECT (Esc cancels)";
+            map.BeginPick(r => { stMode.Text = map.Parallax ? ParallaxText : ""; done(r); });
+        };
+        if (ScriptDefs.Current.Warning is { } defWarning) Shown += (_, _) => MessageBox.Show(this, defWarning, "Script definitions");
         undo.Changed += () =>
         {
             miUndo.Enabled = undo.CanUndo; miUndo.Text = undo.CanUndo ? $"&Undo {undo.UndoName}" : "&Undo";
@@ -114,9 +124,11 @@ public sealed class MainForm : Form
         view.DropDownItems.Add(Toggle("Actors (kind 1)", () => map.ShowActors, v => map.ShowActors = v));
         view.DropDownItems.Add(Toggle("Collision / trigger areas", () => map.ShowAreas, v => map.ShowAreas = v));
         view.DropDownItems.Add(Toggle("Runtime-only objects (spawn on load = off)", () => map.ShowRuntime, v => map.ShowRuntime = v));
-        miParallax = Toggle("&Parallax preview", () => map.Parallax, v => { map.Parallax = v; stMode.Text = v ? "PARALLAX (layer 5 only)" : ""; });
+        miParallax = Toggle("&Parallax preview", () => map.Parallax, v => { map.Parallax = v; stMode.Text = v ? ParallaxText : ""; });
         miParallax.ShortcutKeyDisplayString = "P";
         view.DropDownItems.Add(miParallax);
+        view.DropDownItems.Add(Toggle("Script references", () => map.ShowScriptRefs, v => map.ShowScriptRefs = v));
+        view.DropDownItems.Add(Toggle("Script gizmos", () => map.ShowScriptGizmos, v => map.ShowScriptGizmos = v));
         view.DropDownItems.Add(Toggle("ID labels", () => map.ShowLabels, v => map.ShowLabels = v));
         var layers = new ToolStripMenuItem("Layers");
         for (int l = 0; l < 10; l++)
@@ -161,6 +173,8 @@ public sealed class MainForm : Form
             "Arrows: nudge by snap (Shift = x8)\n" +
             "Gizmo: Q select, W move, E rotate (15 deg, Shift 1), R scale (5%, Shift 1%). Esc cancels a drag\n" +
             "Area handles: drag to resize (Alt = about the centre, Shift = 1 unit)\n" +
+            "Script arguments: red arrows lead to referenced objects, dashed ones come from objects referring here\n" +
+            "    Drag the round cyan knobs to change offsets, points, speeds and turns (Shift = fine)\n" +
             "Ctrl+C / X / V copy, cut, paste at the cursor. Right click: menu\n" +
             "Prefabs tab: drag onto the map or double-click to place\n" +
             "Ctrl+N new, Ctrl+D duplicate, Del delete, Ctrl+Z / Ctrl+Y undo/redo\n" +
@@ -582,9 +596,14 @@ public sealed class MainForm : Form
         if (!uint.TryParse(s.Trim(), out var id)) return;
         var hits = stage.Records.Where(r => r.Id == id).ToList();
         if (hits.Count == 0) { MessageBox.Show(this, $"No record with ID {id}."); return; }
-        map.ShowRuntime = map.ShowRuntime || hits.Any(h => !h.SpawnOnLoad);
+        SelectAndFrame(hits);
+    }
+
+    void SelectAndFrame(IReadOnlyList<StageRecord> recs)
+    {
+        map.ShowRuntime = map.ShowRuntime || recs.Any(r => !r.SpawnOnLoad);
         map.Selection.Clear();
-        foreach (var h in hits) map.Selection.Add(h);
+        foreach (var r in recs.Where(map.Pickable)) map.Selection.Add(r);
         OnMapSelection();
         map.FrameSelection();
     }
@@ -594,7 +613,7 @@ public sealed class MainForm : Form
         map.RefreshOrder();
         if (GroupsStale()) RebuildAndResync(); else list.Invalidate();
         if (!props.ContainsFocus) props.Refresh();
-        if (!scripts.ContainsFocus) scripts.Bind(map.Selection.Count == 1 ? map.Selection.First() : null);
+        if (!scripts.Typing) scripts.Bind(map.Selection.Count == 1 ? map.Selection.First() : null);
         UpdateTitle();
     }
 
@@ -611,6 +630,7 @@ public sealed class MainForm : Form
     void OnMapSelection()
     {
         if (syncing) return;
+        map.CancelPick();
         syncing = true;
         try
         {

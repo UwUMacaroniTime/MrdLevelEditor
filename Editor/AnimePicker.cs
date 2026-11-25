@@ -25,7 +25,7 @@ public sealed class AnimePicker : Form
     public string? SelectedAnime { get; private set; }
     public int SelectedSeq { get; private set; }
 
-    public AnimePicker(AssetLibrary assets, SpriteCache sprites, string? anime, int seq)
+    public AnimePicker(AssetLibrary assets, SpriteCache sprites, string? anime, int seq, bool lockAnime = false)
     {
         this.assets = assets; this.sprites = sprites;
         preview = new AnimePreview(assets) { Dock = DockStyle.Fill };
@@ -48,8 +48,9 @@ public sealed class AnimePicker : Form
         right.Panel2.Controls.Add(preview); right.Panel2.Controls.Add(info);
         var split = new SplitContainer { Dock = DockStyle.Fill, FixedPanel = FixedPanel.Panel1 };
         split.Panel1.Controls.Add(left); split.Panel2.Controls.Add(right);
+        if (lockAnime) { split.Panel1Collapsed = true; Text = $"Choose a sequence of {anime}"; }
         Controls.Add(split); Controls.Add(buttons);
-        Load += (_, _) => { split.SplitterDistance = 260; right.SplitterDistance = Math.Max(300, right.Width - 330); };
+        Load += (_, _) => { if (!lockAnime) split.SplitterDistance = 260; right.SplitterDistance = Math.Max(300, right.Width - 330); };
 
         BuildTree("");
         search.TextChanged += (_, _) => BuildTree(search.Text.Trim());

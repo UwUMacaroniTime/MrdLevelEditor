@@ -49,6 +49,7 @@ static class SelfTest
             failures += TestPicking(L, new AssetLibrary());
             failures += TestAnimation(L, new AssetLibrary(), outDir);
             failures += TestEditing(L, lib: new AssetLibrary(), outDir);
+            failures += TestScripts(L, outDir);
 
             // 2. texture decode vs Python-decoded cache
             var ps = new PsFs(GamePaths.AnimeDat);
@@ -264,6 +265,203 @@ static class SelfTest
         v.PickAlpha = 191;
         solid.HitKind = 3; v.HitKindVisible[3] = false;
         Check("hidden hit kind isn't picked; faint alone still is", Click(null) == shadow);
+        return bad;
+    }
+
+    /// <summary>Script definitions, references, gizmos and the argument editor.</summary>
+    static int TestScripts(Action<string> L, string outDir)
+    {
+        int bad = 0;
+        void Check(string what, bool ok) { L($"script: {what}: {(ok ? "OK" : "FAIL")}"); if (!ok) bad++; }
+        var dir = Path.Combine(outDir, "scriptdefs");
+        if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        Directory.CreateDirectory(dir);
+        var file = Path.Combine(dir, "script_defs.json");
+        ScriptDefs Load(string json) { File.WriteAllText(file, json); return new ScriptDefs(dir); }
+
+        var plain = new ScriptDefs(dir);
+        Check($"defaults load without a warning ({plain.Names.Count()})", plain.Warning == null && plain.Names.Count() > 100);
+        Check("no demo or library scripts offered", !plain.Names.Any(n => n.StartsWith("Demo_") || n.Contains('/') || n.EndsWith("Common")));
+        var u = Load("""{ /* c */ "scripts": { "Mine": { "args": [ { "name": "a", "unit": "ref" }, ] }, "Goal": { "hidden": true }, "Spring": { "note": "x" } } }""");
+        Check("user file adds, hides and replaces", u.Warning == null && u.Find("Mine")!.Arg("a")!.IsRef && !u.Names.Contains("Goal") && u.Find("Spring")!.Args.Count == 0 && u.Find("MoveFloor")!.Args.Count == 4);
+        u = Load("{ broken");
+        Check("broken user file warns and falls back", u.Warning != null && u.Names.Count() == plain.Names.Count());
+        u = Load("""{ "scripts": { "A": { "args": 5 }, "B": { "args": [ { "name": "x", "unit": "future" }, { "name": "y", "type": "what" } ], "gizmos": [ { "type": "offset", "x": "nope" } ] }, "C": null } }""");
+        Check("bad entries are skipped, the rest kept", u.Warning != null && u.Find("A") == null && u.Find("C") == null && u.Find("B") is { Args.Count: 1, Gizmos.Count: 0 } && u.Find("B")!.Args[0].Unit == "");
+
+        // references
+        var st = new StageFile();
+        StageRecord Add(uint id, int x, int y, string script = "", params (string N, double V)[] args)
+        {
+            var r = StageRecord.NewBlank(id, 501);
+            r.Kind = 1; r.X = x; r.Y = y;
+            for (int i = 0; i < 4; i++) r.SetCorner(i, 0, 0);
+            r.SetScriptName(0, script);
+            for (int i = 0; i < args.Length; i++) r.SetArg(0, i, args[i].N, args[i].V);
+            st.Records.Add(r); return r;
+        }
+        var target = Add(10, 500, 0);
+        var maker = Add(20, 0, 0, "GimmickMaker", ("GimmickID", 10));
+        var sensor = Add(30, 0, 0, "StateChangeSensor", ("gimmickId", 10), ("odd", 7));
+        var ghost = Add(40, 0, 0, "Boss_Ghost", ("dataId", 10));
+        var unknown = Add(50, 0, 0, "NotDefined", ("GIMMICKID", 10), ("other", 10));
+        var none = Add(60, 0, 0, "AnimeChangeSensor", ("gimmick_1_id", 0), ("gimmick_2_id", 10), ("gimmick_2_seq", 3));
+        IEnumerable<string> Refs(StageRecord r) => RecordOps.RefsOf(r).Select(x => x.Def.Name);
+        Check("references by script and name", Refs(maker).SequenceEqual(new[] { "GimmickID" }) && Refs(sensor).SequenceEqual(new[] { "gimmickId" }) && !Refs(ghost).Any());
+        Check("undefined scripts go by argument name", RecordOps.RefsOf(unknown).Count() == 1);
+        Check("'none' is not a reference", Refs(none).SequenceEqual(new[] { "gimmick_2_id" }));
+        RecordOps.ForEachRef(maker, _ => 99); RecordOps.ForEachRef(ghost, _ => 99);
+        Check("replacing touches references only", maker.Arg(0, 0) == ("GimmickID", 99) && ghost.Arg(0, 0) == ("dataId", 10));
+        maker.SetArg(0, 0, "GimmickID", 10);
+        Check("sequence of another object", ScriptGizmos.Target(none, 0, "gimmick_2_id", id => id == 10 ? target : null) == target && ScriptGizmos.Target(none, 0, "gimmick_1_id", _ => target) == null && ScriptGizmos.Target(none, 0, "self", _ => null) == none);
+
+        using var v = new MapView { Size = new Size(800, 600), Snap = 16 };
+        v.SetStage(st);
+        Check("incoming references", v.IncomingRefs(10).Select(x => x.From).ToHashSet().SetEquals(new[] { maker, sensor, unknown, none }));
+        maker.SetArg(0, 0, "GimmickID", 30); v.RefreshOrder();
+        Check("incoming follow an edit", !v.IncomingRefs(10).Any(x => x.From == maker) && v.IncomingRefs(30).Count == 1);
+        maker.SetArg(0, 0, "GimmickID", 10); v.RefreshOrder();
+        Check("and its undo", v.IncomingRefs(10).Any(x => x.From == maker));
+        st.Records.Remove(sensor); v.RefreshOrder();
+        Check("and deletion", !v.IncomingRefs(10).Any(x => x.From == sensor));
+
+        // gizmos
+        var water = Add(70, 1000, 200, "");
+        var floor = Add(100, 0, 0, "MoveFloor", ("moveX", 320), ("moveY", 0), ("moveNotes", 4));
+        var frog = Add(110, 0, 0, "Enemy_004", ("maxY", 128));
+        var pump = Add(120, 0, 0, "WaterControl", ("waterId", 70), ("upValue", 64));
+        var runner = Add(130, 40, 50, "Enemy_012", ("movePosX", 640));
+        var wind = Add(140, 0, 0, "WindBlow", ("speed", 100), ("speedX", 0));
+        var cannon = Add(150, 0, 0, "Cannon", ("rotate", 45)); cannon.Rotation = 90;
+        ScriptHandle H(StageRecord r) => ScriptGizmos.For(r, id => st.Records.FirstOrDefault(x => x.Id == id), r => new(r.X, r.Y), 1).Single();
+        void To(StageRecord r, float x, float y, int snap = 16) => ScriptGizmos.Drag(r, H(r), new(x, y), snap, 1);
+        double Val(StageRecord r, string n) => Enumerable.Range(0, 20).Select(i => r.Arg(0, i)).First(a => a.Name == n).Value;
+        Check("offset tip", H(floor).Tip == new System.Numerics.Vector2(320, 0));
+        To(floor, 101, -60);
+        Check("offset drag snaps both axes", Val(floor, "moveX") == 96 && Val(floor, "moveY") == -64 && Val(floor, "moveNotes") == 4);
+        Check("negative scale", H(frog).Tip.Y == -128);
+        To(frog, 500, -256);
+        Check("locked axis and negative scale", Val(frog, "maxY") == 256 && H(frog).Tip.X == 0);
+        Check("offset from a referenced object", H(pump).Tip == new System.Numerics.Vector2(1000, 264));
+        To(pump, 0, 100);
+        Check("and its drag", Val(pump, "upValue") == -96 && Val(pump, "waterId") == 70);
+        pump.SetArg(0, 0, "waterId", 9999);
+        Check("no gizmo when that object is missing", ScriptGizmos.For(pump, _ => null, r => default, 1).Count == 0);
+        Check("absolute point", H(runner).Tip == new System.Numerics.Vector2(640, 50));
+        To(runner, 1003, 900, 1);
+        Check("and its drag", Val(runner, "movePosX") == 1003);
+        Check("vector", H(wind).Tip == new System.Numerics.Vector2(0, -25));
+        To(wind, 16, -32);
+        Check("and its drag", Val(wind, "speedX") == 64 && Val(wind, "speed") == 128);
+        Check("rotation is relative to the object", H(cannon).Angle == 45);
+        To(cannon, -100, 0);
+        Check("and its drag", Math.Abs(Val(cannon, "rotate")) == 180);
+        cannon.SetArg(0, 0, "rotate", 370);
+        To(cannon, 0, 100, 1);
+        Check("full turns are kept", Val(cannon, "rotate") == 450);
+
+        var hurt = Add(160, 100, 100, "DamageOnTouch", ("damage", 1), ("angle", 90));
+        hurt.Kind = 2; hurt.SetCorner(1, 0, 200); hurt.SetCorner(2, 200, 0); hurt.SetCorner(3, 200, 200);
+        Check("knockback: 90 is up, from the middle of the area", H(hurt).Origin == new System.Numerics.Vector2(200, 200) && System.Numerics.Vector2.Distance(H(hurt).Tip, new(200, 110)) < .01f);
+        To(hurt, 100, 200);
+        Check("knockback: 0 is left", Val(hurt, "angle") == 0);
+        To(hurt, 200 - 50, 200 - 86.6f);
+        Check("knockback: 60 is up and left", Val(hurt, "angle") == 60);
+
+        // the same through the map
+        int commits = 0; v.EditCommitted += (_, _) => commits++;
+        floor.SetArg(0, 0, "moveX", 320); floor.SetArg(0, 1, "moveY", 160);
+        v.SetStage(st); v.Selection.Add(floor); v.GizmoMode = GizmoMode.Move; v.SetView(0, 0, 1);
+        v.Press(new(720, 460), false, false); v.DragTo(new(752, 460), false, false); v.Release();
+        Check("map drag is one edit and keeps the object still", commits == 1 && Val(floor, "moveX") == 352 && floor.X == 0);
+        v.Press(new(752, 460), false, false); v.DragTo(new(600, 400), false, false);
+        Check("Esc restores", v.CancelDrag() && Val(floor, "moveX") == 352 && commits == 1);
+        floor.SetArg(0, 0, "moveX", 333);
+        v.Press(new(733, 460), false, false); v.Release();
+        Check("a click doesn't snap", Val(floor, "moveX") == 333 && commits == 1);
+        StageRecord? got = null; int done = 0;
+        v.BeginPick(r => { got = r; done++; });
+        v.SetView(1000, 200, 1);
+        v.Press(new(400, 300), false, false); v.Release();
+        Check("pick returns the object, selection unchanged", got == water && done == 1 && !v.Picking && v.Selection.Single() == floor);
+        v.BeginPick(r => { got = r; done++; });
+        Check("Esc cancels a pick", v.CancelDrag() && got == null && done == 2 && !v.Picking);
+
+        // argument editor
+        var blank = StageRecord.NewBlank(200, 501);
+        blank.SetScriptName(0, "Barrel"); blank.SetArg(0, 0, "custom", 5);
+        ScriptEditor.AddArgs(blank, 0);
+        Check("known args are added with defaults, others untouched", blank.Arg(0, 0) == ("custom", 5) && blank.Arg(0, 1) == ("termNotes", -1));
+        Check("rows: defined first, then others", ScriptEditor.RowOrder(blank, 0, ScriptDefs.Current.Find("Barrel")).Take(2).SequenceEqual(new[] { 1, 0 }));
+        using (var ed = new ScriptEditor { FindRecord = id => st.Records.FirstOrDefault(x => x.Id == id) })
+        {
+            int edits = 0;
+            ed.EditCallback = (r, _, a) => { edits++; a(r); };
+            var kinds = new[] { floor, none, unknown, wind, pump, cannon, blank, Add(210, 0, 0, "OnOffGround", ("initState", 9)), Add(220, 0, 0, "CallDemoOnTouch", ("demoId", 101011)), Add(230, 0, 0, "Switch", ("seqId", 1)) };
+            kinds[^1].AnimeName = "gi3010";
+            var before = kinds.Select(r => (byte[])r.Data.Clone()).ToList();
+            foreach (var r in kinds.Concat(kinds.Reverse())) ed.Bind(r);
+            ed.Bind(null);
+            Check("showing a record never changes it", edits == 0 && kinds.Select((r, i) => r.Data.AsSpan().SequenceEqual(before[i])).All(x => x));
+        }
+
+        // edits made through the grid, in a live window
+        using (var form = new Form { StartPosition = FormStartPosition.Manual, Location = new(-3000, -3000), Size = new(500, 500), ShowInTaskbar = false })
+        using (var ed = new ScriptEditor { Dock = DockStyle.Fill, FindRecord = id => st.Records.FirstOrDefault(x => x.Id == id) })
+        {
+            form.Controls.Add(ed);
+            form.Show();
+            ed.EditCallback = (r, _, a) => a(r);
+            static T? Child<T>(Control c) where T : Control => c.Controls.OfType<T>().FirstOrDefault() ?? c.Controls.Cast<Control>().Select(Child<T>).FirstOrDefault(x => x != null);
+            var grid = Child<DataGridView>(ed)!;
+            void Put(StageRecord r, string arg, object value)
+            {
+                ed.Bind(r); Application.DoEvents();
+                int row = Enumerable.Range(0, 20).First(i => (string?)grid[0, i].Value == arg);
+                grid.CurrentCell = grid[1, row];
+                grid[1, row].Value = value;
+                Application.DoEvents(); Application.DoEvents();
+            }
+            Put(floor, "moveY", "-96");
+            Check("typed number", Val(floor, "moveY") == -96);
+            var blow = Add(240, 0, 0, "WindBlow", ("speed", 1), ("active", 1));
+            Put(blow, "active", false);
+            Check("ticked box", Val(blow, "active") == 0 && Val(blow, "speed") == 1);
+            var onOff = Add(250, 0, 0, "OnOffGround", ("onNotes", 4), ("initState", 0));
+            Put(onOff, "initState", "1 - disappears first");
+            Check("choice", Val(onOff, "initState") == 1 && Val(onOff, "onNotes") == 4);
+            Put(unknown, "other", "12.5");
+            Check("undefined argument", Val(unknown, "other") == 12.5 && Val(unknown, "GIMMICKID") == 10);
+            // rows are sorted by definition, storage isn't
+            Put(blank, "custom", "6"); Put(blank, "termNotes", "3");
+            Check("stored order survives edits", blank.Arg(0, 0) == ("custom", 6) && blank.Arg(0, 1) == ("termNotes", 3));
+            form.Close();
+        }
+
+        // the game's own stages
+        int refs = 0, dangling = 0, unknownArgs = 0, demos = 0, badDemos = 0;
+        foreach (var f in Directory.GetFiles(GamePaths.MapDir, "Stage*.dat"))
+        {
+            if (f.Contains("Stage0102")) continue;      // commonly modified
+            var s = StageFile.Load(f);
+            var ids = s.Records.Select(r => r.Id).ToHashSet();
+            foreach (var r in s.Records)
+            {
+                foreach (var x in RecordOps.RefsOf(r)) { refs++; if (!ids.Contains(x.Id)) dangling++; }
+                for (int k = 0; k < StageRecord.ScriptCount; k++)
+                    for (int i = 0; i < StageRecord.ArgCount; i++)
+                    {
+                        var (n, val) = r.Arg(k, i);
+                        if (n.Length == 0 || r.ScriptName(k).Length == 0) continue;
+                        if (ScriptDefs.Current.Arg(r.ScriptName(k), n) is not { } d) { unknownArgs++; continue; }
+                        if (d.Unit == "demo") { demos++; if (!DemoDatabase.Names.ContainsKey((int)val)) badDemos++; }
+                    }
+            }
+        }
+        L($"script: {refs} references ({dangling} dangling), {demos} demos");
+        Check("every argument in the stages is defined", unknownArgs == 0);
+        Check("every demo in the stages is known", badDemos == 0);
+        Check("references resolve", refs == 0 || dangling * 100 < refs);
         return bad;
     }
 

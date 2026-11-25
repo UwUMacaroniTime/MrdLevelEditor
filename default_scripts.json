@@ -1,0 +1,981 @@
+{
+  "argDefaults": {
+    "gimmickID": { "unit": "ref" },
+    "posID": { "unit": "ref" },
+    "sensorId": { "unit": "ref" },
+    "targetId": { "unit": "ref" },
+    "waterId": { "unit": "ref" },
+    "conveyorId": { "unit": "ref" },
+    "ghostId": { "unit": "ref" }
+  },
+  "scripts": {
+    "Boss_Cat_Camera_Auto": {
+      "category": "Bosses",
+      "args": [
+        {"name": "frame", "unit": "frames", "default": 150}
+      ]
+    },
+    "Boss_Cat_Camera_AutoY": {
+      "category": "Bosses",
+      "args": [
+        {"name": "posX", "default": 0},
+        {"name": "frame", "unit": "frames", "default": 200}
+      ]
+    },
+    "Boss_Cat_Claw": {
+      "category": "Bosses",
+      "args": [
+        {"name": "waitNotes", "unit": "notes", "default": 2, "min": 0, "note": "Time before it strikes."},
+        {"name": "moveX", "unit": "world", "default": 0},
+        {"name": "moveY", "unit": "world", "default": 0, "note": "Down is positive."}
+      ],
+      "gizmos": [
+        {"type": "offset", "x": "moveX", "y": "moveY"}
+      ]
+    },
+    "Boss_Cat_Claw_Face": {
+      "category": "Bosses",
+      "args": [
+        {"name": "gimmickId", "unit": "ref", "default": 0, "label": "creates", "note": "Object to create."},
+        {"name": "dir", "default": 1, "type": "enum", "options": [{"value": 1, "label": "right"}, {"value": -1, "label": "left"}]},
+        {"name": "waitNotes", "unit": "notes", "default": 4, "min": 0, "note": "Delay."},
+        {"name": "clearFlag", "type": "bool", "default": 0, "note": "Destroying it finishes the boss."}
+      ]
+    },
+    "Boss_Cat_Punch": {
+      "category": "Bosses",
+      "args": [
+        {"name": "type", "default": 0, "min": 0, "max": 4}
+      ]
+    },
+    "Boss_Cat_PunchSensor": {
+      "category": "Bosses",
+      "args": [
+        {"name": "targetId", "unit": "ref", "default": 0, "label": "creates", "note": "Object to create."}
+      ]
+    },
+    "Boss_Cat_Punch_Face": {
+      "category": "Bosses",
+      "args": [
+        {"name": "gimmickId", "unit": "ref", "default": 0, "label": "creates", "note": "Object to create."},
+        {"name": "waitNotes", "unit": "notes", "default": 3, "min": 0, "note": "Delay."},
+        {"name": "clearFlag", "type": "bool", "default": 0, "note": "Destroying it finishes the boss."}
+      ]
+    },
+    "Boss_Ghost": {
+      "category": "Bosses",
+      "args": [
+        {"name": "dataId", "default": 1, "note": "Row of Boss_Ghost.dat."}
+      ]
+    },
+    "Boss_Ghost_Appear": {
+      "category": "Bosses",
+      "args": [
+        {"name": "ghostId", "unit": "ref", "default": 0, "label": "creates", "note": "Object to create."}
+      ]
+    },
+    "Boss_Ghost_Disappear": {
+      "category": "Bosses"
+    },
+    "Boss_Ghost_Explosion": {
+      "category": "Bosses"
+    },
+    "Boss_Ghost_Ground_Sensor": {
+      "category": "Bosses",
+      "args": [
+        {"name": "targetId", "unit": "ref", "default": 0, "note": "Ground to change."},
+        {"name": "type", "default": 0, "type": "enum", "options": [{"value": 0, "label": "appear"}, {"value": 1, "label": "disappear"}]}
+      ]
+    },
+    "Boss_Ghost_Servant": {
+      "category": "Bosses"
+    },
+    "Boss_Ghost_Spirit": {
+      "category": "Bosses"
+    },
+    "Boss_Heart": {
+      "category": "Bosses"
+    },
+    "Boss_Heart_Bullet": {
+      "category": "Bosses",
+      "args": [
+        {"name": "life", "default": 32}
+      ]
+    },
+    "Boss_Heart_Thorn": {
+      "category": "Bosses"
+    },
+    "Boss_Parasite": {
+      "category": "Bosses"
+    },
+    "Boss_Parasite_BeamBall": {
+      "category": "Bosses"
+    },
+    "Boss_Parasite_BeamBall_Const": {
+      "category": "Bosses",
+      "args": [
+        {"name": "startWaitNotes", "unit": "notes", "default": 0},
+        {"name": "waitNotes", "unit": "notes", "default": 2, "min": 0, "note": "Pause."},
+        {"name": "noticeNotes", "unit": "notes", "default": 2},
+        {"name": "attackNotes", "unit": "notes", "default": 1}
+      ]
+    },
+    "Boss_Parasite_ChaseAttack": {
+      "category": "Bosses"
+    },
+    "Boss_Parasite_Guard": {
+      "category": "Bosses",
+      "args": [
+        {"name": "rot", "unit": "degrees", "default": 90, "note": "Turn every two beats, relative to its own rotation."}
+      ],
+      "gizmos": [
+        {"type": "rotation", "angle": "rot", "base": "self"}
+      ]
+    },
+    "Boss_Parasite_MagicBall": {
+      "category": "Bosses"
+    },
+    "Boss_Parasite_MagicBarrage": {
+      "category": "Bosses"
+    },
+    "Boss_Parasite_RangeAttack": {
+      "category": "Bosses"
+    },
+    "Boss_Parasite_ShockWave": {
+      "category": "Bosses"
+    },
+    "Boss_Parasite_Suck": {
+      "category": "Bosses"
+    },
+    "Boss_Parasite_Warp_Sensor": {
+      "category": "Bosses",
+      "args": [
+        {"name": "posX", "default": 0, "note": "Boss grid column."},
+        {"name": "posY", "default": 0, "note": "Boss grid row."},
+        {"name": "acceptDamage", "type": "bool", "default": 0}
+      ]
+    },
+    "Boss_Parasite_Water": {
+      "category": "Bosses",
+      "args": [
+        {"name": "upValue", "unit": "world", "default": -256}
+      ],
+      "gizmos": [
+        {"type": "offset", "y": "upValue"}
+      ]
+    },
+    "Boss_Phantom": {
+      "category": "Bosses"
+    },
+    "Boss_Phantom_Attack": {
+      "category": "Bosses"
+    },
+    "Boss_Phantom_Servant": {
+      "category": "Bosses"
+    },
+    "Boss_Rat": {
+      "category": "Bosses"
+    },
+    "Boss_Rat_Liquid": {
+      "category": "Bosses"
+    },
+    "CatPunch": {
+      "category": "Bosses",
+      "args": [
+        {"name": "type", "default": 0, "min": 0, "max": 2}
+      ]
+    },
+    "CatPunchSensor": {
+      "category": "Bosses",
+      "args": [
+        {"name": "targetId", "unit": "ref", "default": 0, "note": "CatPunch to start."}
+      ]
+    },
+    "CameraChangeTarget": {
+      "category": "Camera",
+      "args": [
+        {"name": "targetId", "default": 0},
+        {"name": "offsetRectL", "default": 0},
+        {"name": "offsetRectT", "default": 0},
+        {"name": "offsetRectR", "default": 0},
+        {"name": "offsetRectB", "default": 0}
+      ]
+    },
+    "CameraQuake": {
+      "category": "Camera",
+      "note": "Shakes the camera when touched.",
+      "args": [
+        {"name": "x", "default": 10},
+        {"name": "y", "default": 20},
+        {"name": "z", "default": 0},
+        {"name": "frame", "unit": "frames", "default": 4},
+        {"name": "count", "default": 4},
+        {"name": "invokeCount", "default": 1, "allow": [{"value": -1, "label": "unlimited"}], "note": "Times it works."}
+      ]
+    },
+    "CameraSetOffset": {
+      "category": "Camera",
+      "note": "Offsets and zooms the camera while touched.",
+      "args": [
+        {"name": "posX", "unit": "world", "default": 0},
+        {"name": "posY", "unit": "world", "default": 0},
+        {"name": "zoom", "default": 2200},
+        {"name": "frame", "unit": "frames", "default": 90, "note": "Transition time."},
+        {"name": "acceleRate", "type": "float", "default": 0.9, "note": "0 = plain fade."},
+        {"name": "acceleStep", "default": 4},
+        {"name": "returnFrame", "unit": "frames", "default": 90, "note": "Only used when acceleRate is 0."}
+      ]
+    },
+    "CameraZoom": {
+      "category": "Camera",
+      "note": "Zooms the camera when touched.",
+      "args": [
+        {"name": "zoom", "default": 2500},
+        {"name": "frame", "unit": "frames", "default": 50},
+        {"name": "infinite", "default": 0, "note": "The script repeats for any value, including 0."}
+      ]
+    },
+    "DamageObject": {
+      "category": "Damage",
+      "note": "Flame.",
+      "args": [
+        {"name": "life", "unit": "notes", "default": -1, "allow": [{"value": -1, "label": "forever"}], "note": "Disappears after this long."}
+      ]
+    },
+    "DamageOnTouch": {
+      "category": "Damage",
+      "note": "Hurts the player on touch.",
+      "args": [
+        {"name": "damage", "default": 10000},
+        {"name": "power", "default": 1000, "note": "Knockback strength."},
+        {"name": "angle", "unit": "degrees", "default": 90, "note": "Knockback direction: 0 = straight back, 90 = up. Flips with the player's facing; the solid needle is for a player facing right."},
+        {"name": "isForceDamage", "type": "bool", "default": 1, "note": "The game tests this as a Lua boolean, and the number 0 is true in Lua, so 0 appears to act like 1."}
+      ],
+      "gizmos": [
+        {"type": "rotation", "angle": "angle", "base": "world", "zero": 180, "mirror": true}
+      ]
+    },
+    "DeathArea": {
+      "category": "Damage",
+      "note": "Pit: stops auto-scroll and kills the player once off screen."
+    },
+    "Enemy_000": {
+      "category": "Enemies",
+      "note": "Walks back and forth.",
+      "args": [
+        {"name": "moveX", "unit": "world", "default": 0},
+        {"name": "moveNotes", "unit": "notes", "default": 1, "min": 0, "note": "How long a move takes."},
+        {"name": "waitNotes", "unit": "notes", "default": 3, "min": 0, "note": "Pause between moves."},
+        {"name": "life", "unit": "notes", "default": -1, "allow": [{"value": -1, "label": "forever"}], "note": "Disappears after this long."}
+      ],
+      "gizmos": [
+        {"type": "offset", "x": "moveX"}
+      ]
+    },
+    "Enemy_001": {
+      "category": "Enemies",
+      "note": "Moves back and forth.",
+      "args": [
+        {"name": "moveX", "unit": "world", "default": 0},
+        {"name": "moveY", "unit": "world", "default": 0, "note": "Down is positive."},
+        {"name": "moveNotes", "unit": "notes", "default": 1, "min": 0, "note": "How long a move takes."},
+        {"name": "waitNotes", "unit": "notes", "default": 1, "min": 0, "note": "Pause between moves."},
+        {"name": "life", "unit": "notes", "default": -1, "allow": [{"value": -1, "label": "forever"}], "note": "Disappears after this long."}
+      ],
+      "gizmos": [
+        {"type": "offset", "x": "moveX", "y": "moveY"}
+      ]
+    },
+    "Enemy_002": {
+      "category": "Enemies",
+      "note": "Moves back and forth.",
+      "args": [
+        {"name": "moveX", "unit": "world", "default": 0},
+        {"name": "moveNotes", "unit": "notes", "default": 1, "min": 0, "note": "How long a move takes."},
+        {"name": "waitNotes", "unit": "notes", "default": 1, "min": 0, "note": "Pause between moves."},
+        {"name": "life", "unit": "notes", "default": -1, "allow": [{"value": -1, "label": "forever"}], "note": "Disappears after this long."}
+      ],
+      "gizmos": [
+        {"type": "offset", "x": "moveX"}
+      ]
+    },
+    "Enemy_003": {
+      "category": "Enemies",
+      "note": "Moves back and forth.",
+      "args": [
+        {"name": "moveX", "unit": "world", "default": 0},
+        {"name": "moveY", "unit": "world", "default": 0, "note": "Down is positive."},
+        {"name": "moveNotes", "unit": "notes", "default": 1, "min": 0, "note": "How long a move takes."},
+        {"name": "waitNotes", "unit": "notes", "default": 1, "min": 0, "note": "Pause between moves."},
+        {"name": "life", "unit": "notes", "default": -1, "allow": [{"value": -1, "label": "forever"}], "note": "Disappears after this long."}
+      ],
+      "gizmos": [
+        {"type": "offset", "x": "moveX", "y": "moveY"}
+      ]
+    },
+    "Enemy_004": {
+      "category": "Enemies",
+      "note": "Jumps.",
+      "args": [
+        {"name": "maxY", "unit": "world", "default": 1024, "note": "Jump height."},
+        {"name": "moveNotes", "unit": "notes", "default": 4, "min": 0, "note": "How long a move takes."},
+        {"name": "waitNotes", "unit": "notes", "default": 1, "min": 0, "note": "Pause between moves."},
+        {"name": "life", "unit": "notes", "default": -1, "allow": [{"value": -1, "label": "forever"}], "note": "Disappears after this long."}
+      ],
+      "gizmos": [
+        {"type": "offset", "y": "maxY", "scaleY": -1}
+      ]
+    },
+    "Enemy_005": {
+      "category": "Enemies",
+      "note": "Chases the player.",
+      "args": [
+        {"name": "moveSpeed", "unit": "speed", "default": 256},
+        {"name": "life", "unit": "notes", "default": 10, "allow": [{"value": -1, "label": "forever"}], "note": "Disappears after this long."}
+      ]
+    },
+    "Enemy_006": {
+      "category": "Enemies",
+      "note": "Chases the player.",
+      "args": [
+        {"name": "moveSpeed", "unit": "speed", "default": 256},
+        {"name": "life", "unit": "notes", "default": 10, "allow": [{"value": -1, "label": "forever"}], "note": "Disappears after this long."}
+      ]
+    },
+    "Enemy_007": {
+      "category": "Enemies",
+      "note": "Moves to a point when the sensor is touched.",
+      "args": [
+        {"name": "sensorId", "unit": "ref", "default": 0, "note": "Area that wakes it."},
+        {"name": "movePosX", "unit": "world", "default": 0},
+        {"name": "movePosY", "unit": "world", "default": 0},
+        {"name": "moveSpeed", "unit": "speed", "default": 128}
+      ],
+      "gizmos": [
+        {"type": "point", "x": "movePosX", "y": "movePosY"}
+      ]
+    },
+    "Enemy_008": {
+      "category": "Enemies",
+      "note": "Jumps.",
+      "args": [
+        {"name": "maxY", "unit": "world", "default": 256, "note": "Jump height."},
+        {"name": "jumpNotes", "unit": "notes", "default": 1},
+        {"name": "waitNotes", "unit": "notes", "default": 2, "min": 0, "note": "Pause between moves."},
+        {"name": "life", "unit": "notes", "default": -1, "allow": [{"value": -1, "label": "forever"}], "note": "Disappears after this long."}
+      ],
+      "gizmos": [
+        {"type": "offset", "y": "maxY", "scaleY": -1}
+      ]
+    },
+    "Enemy_009": {
+      "category": "Enemies",
+      "note": "Moves to a point when the sensor is touched.",
+      "args": [
+        {"name": "sensorId", "unit": "ref", "default": 0, "note": "Area that wakes it."},
+        {"name": "movePosX", "unit": "world", "default": 0},
+        {"name": "movePosY", "unit": "world", "default": 0},
+        {"name": "moveSpeed", "unit": "speed", "default": 128}
+      ],
+      "gizmos": [
+        {"type": "point", "x": "movePosX", "y": "movePosY"}
+      ]
+    },
+    "Enemy_010": {
+      "category": "Enemies",
+      "note": "Moves by an offset when the sensor is touched.",
+      "args": [
+        {"name": "sensorId", "unit": "ref", "default": 0, "note": "Area that wakes it."},
+        {"name": "moveX", "unit": "world", "default": 0},
+        {"name": "moveY", "unit": "world", "default": 0, "note": "Down is positive."},
+        {"name": "moveSpeed", "unit": "speed", "default": 256}
+      ],
+      "gizmos": [
+        {"type": "offset", "x": "moveX", "y": "moveY"}
+      ]
+    },
+    "Enemy_011": {
+      "category": "Enemies",
+      "note": "Moves by an offset when the sensor is touched.",
+      "args": [
+        {"name": "sensorId", "unit": "ref", "default": 0, "note": "Area that wakes it."},
+        {"name": "moveX", "unit": "world", "default": 0},
+        {"name": "moveY", "unit": "world", "default": 0, "note": "Down is positive."},
+        {"name": "moveSpeed", "unit": "speed", "default": 256}
+      ],
+      "gizmos": [
+        {"type": "offset", "x": "moveX", "y": "moveY"}
+      ]
+    },
+    "Enemy_012": {
+      "category": "Enemies",
+      "note": "Runs to a point when the sensor is touched.",
+      "args": [
+        {"name": "sensorId", "unit": "ref", "default": 0, "note": "Area that wakes it."},
+        {"name": "movePosX", "unit": "world", "default": 0},
+        {"name": "moveSpeed", "unit": "speed", "default": 128}
+      ],
+      "gizmos": [
+        {"type": "point", "x": "movePosX"}
+      ]
+    },
+    "Enemy_013": {
+      "category": "Enemies"
+    },
+    "AnimeChange": {
+      "category": "Objects",
+      "note": "Cycles through up to five sequences.",
+      "args": [
+        {"name": "waitNoteCount", "unit": "notes", "default": 0, "note": "Delay before starting."},
+        {"name": "seq1", "unit": "seq", "default": -1, "allow": [{"value": -1, "label": "skip"}]},
+        {"name": "noteCount1", "unit": "notes", "default": 1},
+        {"name": "seq2", "unit": "seq", "default": -1, "allow": [{"value": -1, "label": "skip"}]},
+        {"name": "noteCount2", "unit": "notes", "default": 1},
+        {"name": "seq3", "unit": "seq", "default": -1, "allow": [{"value": -1, "label": "skip"}]},
+        {"name": "noteCount3", "unit": "notes", "default": 1},
+        {"name": "seq4", "unit": "seq", "default": -1, "allow": [{"value": -1, "label": "skip"}]},
+        {"name": "noteCount4", "unit": "notes", "default": 1},
+        {"name": "seq5", "unit": "seq", "default": -1, "allow": [{"value": -1, "label": "skip"}]},
+        {"name": "noteCount5", "unit": "notes", "default": 1}
+      ]
+    },
+    "Barrel": {
+      "category": "Objects",
+      "note": "Rolls; floats on water.",
+      "args": [
+        {"name": "termNotes", "unit": "notes", "default": -1, "allow": [{"value": -1, "label": "never"}], "note": "Disappears after this long."}
+      ]
+    },
+    "Battery": {
+      "category": "Objects",
+      "note": "Fires bullets along its rotation.",
+      "args": [
+        {"name": "bulletID", "unit": "ref", "default": 0, "label": "creates", "note": "Object to spawn as a bullet (BatteryBullet)."},
+        {"name": "waitNotes", "unit": "notes", "default": 2, "min": 0, "note": "Pause between shots."}
+      ]
+    },
+    "BatteryBullet": {
+      "category": "Objects",
+      "note": "Bullet fired by Battery.",
+      "args": [
+        {"name": "speed", "unit": "world", "default": 256, "note": "Distance per beat."},
+        {"name": "life", "unit": "notes", "default": 8, "min": 0}
+      ]
+    },
+    "Bomb": {
+      "category": "Objects",
+      "args": [
+        {"name": "explodeNotes", "unit": "notes", "default": 8, "min": 0}
+      ]
+    },
+    "BoundObject": {
+      "category": "Objects",
+      "note": "Bounces along.",
+      "args": [
+        {"name": "termNotes", "unit": "notes", "default": 10, "allow": [{"value": -1, "label": "never"}], "note": "Disappears after this long."},
+        {"name": "boundSpeed", "unit": "world", "default": 500},
+        {"name": "boundNotes", "unit": "notes", "default": 2},
+        {"name": "boundY", "unit": "world", "default": 250, "note": "Bounce height."},
+        {"name": "direction", "default": -1, "type": "enum", "options": [{"value": -1, "label": "left"}, {"value": 1, "label": "right"}]}
+      ]
+    },
+    "BreakFloor": {
+      "category": "Objects",
+      "note": "Breaks when its HP runs out.",
+      "args": [
+        {"name": "mapValueId", "default": -1, "allow": [{"value": -1, "label": "none"}], "note": "Map value counted up when broken."}
+      ]
+    },
+    "BreakKick": {
+      "category": "Objects",
+      "note": "Breaks when wall-jumped.",
+      "args": [
+        {"name": "delayNotes", "unit": "notes", "default": 1, "min": 0}
+      ]
+    },
+    "BreakWall": {
+      "category": "Objects",
+      "args": [
+        {"name": "breakSpeed", "unit": "speed", "default": 0}
+      ]
+    },
+    "Cannon": {
+      "category": "Objects",
+      "note": "Turns on the beat and shoots the player.",
+      "args": [
+        {"name": "rotate", "unit": "degrees", "default": 45, "note": "Turn per step, relative to its own rotation."},
+        {"name": "rotateNotes", "unit": "notes", "default": 1, "note": "Beats per step."},
+        {"name": "rotateCycle", "default": 0, "allow": [{"value": 0, "label": "keeps turning"}], "note": "Steps before turning back."},
+        {"name": "power", "unit": "speed", "default": 1000},
+        {"name": "gravityDisabledFrame", "unit": "frames", "default": 0, "note": "Frames flown without gravity."}
+      ],
+      "gizmos": [
+        {"type": "rotation", "angle": "rotate", "base": "self", "zero": -90}
+      ]
+    },
+    "Catapult": {
+      "category": "Objects",
+      "args": [
+        {"name": "shotNotes", "unit": "notes", "default": 2},
+        {"name": "moveSpeed", "unit": "speed", "default": 1000},
+        {"name": "moveNotes", "unit": "notes", "default": 2}
+      ]
+    },
+    "Cheese": {
+      "category": "Objects",
+      "note": "Plays a demo when touched, then disappears.",
+      "args": [
+        {"name": "state", "default": 0, "note": "Initial script state."},
+        {"name": "demoId", "unit": "demo", "default": 0, "note": "Demo to play."}
+      ]
+    },
+    "Door": {
+      "category": "Objects",
+      "note": "Opened and closed by DoorSwitch or script state."
+    },
+    "DreamPower": {
+      "category": "Objects",
+      "note": "Collectible.",
+      "args": [
+        {"name": "count", "default": 1, "note": "Beats added to the remaining time."}
+      ]
+    },
+    "FallingObject": {
+      "category": "Objects",
+      "args": [
+        {"name": "termNotes", "unit": "notes", "default": -1, "allow": [{"value": -1, "label": "never"}], "note": "Disappears after this long."}
+      ]
+    },
+    "Goal": {
+      "category": "Objects",
+      "note": "Ends the stage."
+    },
+    "Jump": {
+      "category": "Objects",
+      "note": "Beat-timed jump pad.",
+      "args": [
+        {"name": "seqId", "unit": "seq", "default": 10},
+        {"name": "jumpY", "default": 0}
+      ]
+    },
+    "NPC_000": {
+      "category": "Objects",
+      "args": [
+        {"name": "jumpX", "default": 0},
+        {"name": "jumpY", "default": 0},
+        {"name": "highY", "default": 0}
+      ]
+    },
+    "NPC_001": {
+      "category": "Objects",
+      "args": [
+        {"name": "moveX", "default": 0},
+        {"name": "moveCount", "default": 1},
+        {"name": "jumpX", "default": 0},
+        {"name": "jumpY", "default": 0},
+        {"name": "highY", "default": 0}
+      ]
+    },
+    "Spring": {
+      "category": "Objects",
+      "note": "Launches what touches it.",
+      "args": [
+        {"name": "waitNotes", "unit": "notes", "default": 1, "min": 0, "note": "Pause between launches."},
+        {"name": "speedX", "unit": "speed", "default": 0},
+        {"name": "speedY", "unit": "speed", "default": -1000}
+      ],
+      "gizmos": [
+        {"type": "vector", "length": 0.1, "x": "speedX", "y": "speedY"}
+      ]
+    },
+    "Stick": {
+      "category": "Objects",
+      "note": "Flame that burns on the beat.",
+      "args": [
+        {"name": "waitNotes", "unit": "notes", "default": 2, "min": 0, "note": "Time unlit."},
+        {"name": "stickNotes", "unit": "notes", "default": 2, "note": "Time burning."},
+        {"name": "returnNotes", "unit": "notes", "default": 1, "note": "Time going out."}
+      ]
+    },
+    "Switch": {
+      "category": "Objects",
+      "note": "Plays a sequence when touched.",
+      "args": [
+        {"name": "seqId", "unit": "seq", "default": 20}
+      ]
+    },
+    "Transporter": {
+      "category": "Objects",
+      "note": "Carries the player to a target on a timed jump.",
+      "args": [
+        {"name": "targetId", "unit": "ref", "default": 0, "note": "Destination."}
+      ]
+    },
+    "BigFallingScaffold": {
+      "category": "Platforms",
+      "note": "Shakes after enough steps, then falls.",
+      "args": [
+        {"name": "stepOnCount", "default": 1, "min": 1},
+        {"name": "vibSeq", "unit": "seq", "default": 20},
+        {"name": "vibNotes", "unit": "notes", "default": 2, "min": 0},
+        {"name": "fallSeq", "unit": "seq", "default": 30},
+        {"name": "termNotes", "unit": "notes", "default": -1, "allow": [{"value": -1, "label": "never"}]}
+      ]
+    },
+    "Conveyor": {
+      "category": "Platforms",
+      "note": "Carries what stands on it. Script state 0 runs, 1 stops.",
+      "args": [
+        {"name": "moveSpeed", "unit": "speed", "default": -128, "note": "Negative moves left."}
+      ],
+      "gizmos": [
+        {"type": "vector", "length": 0.25, "x": "moveSpeed"}
+      ]
+    },
+    "ConveyorControl": {
+      "category": "Platforms",
+      "note": "Runs a conveyor only while the player touches this.",
+      "args": [
+        {"name": "conveyorId", "unit": "ref", "default": 0, "note": "Conveyor to control."}
+      ]
+    },
+    "FallingScaffold": {
+      "category": "Platforms",
+      "note": "Shakes when stepped on, then falls.",
+      "args": [
+        {"name": "vibNotes", "unit": "notes", "default": 2, "min": 0, "note": "Shake time."},
+        {"name": "termNotes", "unit": "notes", "default": 0, "allow": [{"value": -1, "label": "never"}], "note": "Time before it disappears after falling."}
+      ]
+    },
+    "FloatObject": {
+      "category": "Platforms"
+    },
+    "LiftFloor": {
+      "category": "Platforms",
+      "note": "Moves while ridden.",
+      "args": [
+        {"name": "moveX", "unit": "world", "default": 0},
+        {"name": "moveY", "unit": "world", "default": 0, "note": "Down is positive."},
+        {"name": "moveNotes", "unit": "notes", "default": 4, "min": 0, "note": "How long a move takes."}
+      ],
+      "gizmos": [
+        {"type": "offset", "x": "moveX", "y": "moveY"}
+      ]
+    },
+    "MoveFloor": {
+      "category": "Platforms",
+      "note": "Moves back and forth on the beat.",
+      "args": [
+        {"name": "moveX", "unit": "world", "default": 0},
+        {"name": "moveY", "unit": "world", "default": 0, "note": "Down is positive."},
+        {"name": "moveNotes", "unit": "notes", "default": 4, "min": 0, "note": "How long a move takes."},
+        {"name": "waitNotes", "unit": "notes", "default": 2, "min": 0, "note": "Pause between moves."}
+      ],
+      "gizmos": [
+        {"type": "offset", "x": "moveX", "y": "moveY"}
+      ]
+    },
+    "MoveFloorStepOn": {
+      "category": "Platforms",
+      "note": "Moves to its destination, then back.",
+      "args": [
+        {"name": "moveX", "unit": "world", "default": 0},
+        {"name": "moveY", "unit": "world", "default": 0, "note": "Down is positive."},
+        {"name": "moveNotes", "unit": "notes", "default": 10, "min": 0, "note": "How long a move takes."},
+        {"name": "waitNotes", "unit": "notes", "default": 1, "min": 0, "note": "Pause between moves."}
+      ],
+      "gizmos": [
+        {"type": "offset", "x": "moveX", "y": "moveY"}
+      ]
+    },
+    "OnOffGround": {
+      "category": "Platforms",
+      "note": "Appears and disappears on the beat.",
+      "args": [
+        {"name": "onNotes", "unit": "notes", "default": 4, "min": 0},
+        {"name": "offNotes", "unit": "notes", "default": 4, "min": 0},
+        {"name": "initState", "default": 0, "note": "Starting state.", "type": "enum", "options": [{"value": 0, "label": "appears first"}, {"value": 1, "label": "disappears first"}]}
+      ]
+    },
+    "OnOffObject": {
+      "category": "Platforms",
+      "note": "Switches sequence with its script state (1 on, 2 off).",
+      "args": [
+        {"name": "onSeq", "unit": "seq", "default": 10},
+        {"name": "offSeq", "unit": "seq", "default": 20}
+      ]
+    },
+    "SinkingFloor": {
+      "category": "Platforms",
+      "note": "Sinks while this or the linked floor is stood on.",
+      "args": [
+        {"name": "gimmickID", "unit": "ref", "default": 0, "note": "Linked floor."},
+        {"name": "moveY", "unit": "world", "default": 256, "note": "Down is positive."},
+        {"name": "moveNotes", "unit": "notes", "default": 2, "min": 0, "note": "How long a move takes."}
+      ],
+      "gizmos": [
+        {"type": "offset", "y": "moveY"}
+      ]
+    },
+    "SinkingFloorR": {
+      "category": "Platforms",
+      "note": "Seesaw: sinks or rises against the linked floor.",
+      "args": [
+        {"name": "gimmickID", "unit": "ref", "default": 0, "note": "Linked floor."},
+        {"name": "moveY", "unit": "world", "default": 256, "note": "Distance each way."},
+        {"name": "moveNotes", "unit": "notes", "default": 2, "min": 0, "note": "How long a move takes."}
+      ],
+      "gizmos": [
+        {"type": "offset", "y": "moveY"},
+        {"type": "offset", "y": "moveY", "scaleY": -1}
+      ]
+    },
+    "BombField": {
+      "category": "Spawning",
+      "note": "Drops objects on the player while touched.",
+      "args": [
+        {"name": "interval", "unit": "notes", "default": 4},
+        {"name": "gimmickID", "unit": "ref", "default": 0, "label": "creates", "note": "Object to create."}
+      ]
+    },
+    "GimmickMaker": {
+      "category": "Spawning",
+      "note": "Creates an object repeatedly.",
+      "args": [
+        {"name": "Interval", "unit": "notes", "default": 4, "min": 0},
+        {"name": "GimmickID", "unit": "ref", "default": 0, "label": "creates", "note": "Object to create."}
+      ]
+    },
+    "GimmickMakerOnTouch": {
+      "category": "Spawning",
+      "note": "Creates an object at a point when touched.",
+      "args": [
+        {"name": "gimmickID", "unit": "ref", "default": 0, "label": "creates", "note": "Object to create."},
+        {"name": "posX", "unit": "world", "default": 0},
+        {"name": "posY", "unit": "world", "default": 0},
+        {"name": "makeCount", "default": 1, "allow": [{"value": -1, "label": "unlimited"}], "note": "Times it works."},
+        {"name": "delayNotes", "unit": "notes", "default": 0, "min": 0, "note": "Delay before creating."}
+      ],
+      "gizmos": [
+        {"type": "point", "x": "posX", "y": "posY"}
+      ]
+    },
+    "GimmickMakerOnTouchID": {
+      "category": "Spawning",
+      "note": "Creates an object at the position of another when touched.",
+      "args": [
+        {"name": "gimmickID", "unit": "ref", "default": 0, "label": "creates", "note": "Object to create."},
+        {"name": "posID", "unit": "ref", "default": 0, "color": "#66bbff", "label": "at", "note": "Object whose position is used."},
+        {"name": "makeCount", "default": 1, "allow": [{"value": -1, "label": "unlimited"}], "note": "Times it works."},
+        {"name": "delayNotes", "unit": "notes", "default": 0, "min": 0, "note": "Delay before creating."}
+      ]
+    },
+    "GimmickRevival": {
+      "category": "Spawning",
+      "note": "Recreates an object at a point after it is gone.",
+      "args": [
+        {"name": "gimmickID", "unit": "ref", "default": 0, "label": "creates", "note": "Object to create."},
+        {"name": "posX", "unit": "world", "default": 0},
+        {"name": "posY", "unit": "world", "default": 0},
+        {"name": "revivalCount", "default": -1, "allow": [{"value": -1, "label": "unlimited"}], "note": "Times it is recreated."},
+        {"name": "delay", "unit": "notes", "default": 8}
+      ],
+      "gizmos": [
+        {"type": "point", "x": "posX", "y": "posY"}
+      ]
+    },
+    "GimmickRevivalID": {
+      "category": "Spawning",
+      "note": "Recreates an object after it is gone.",
+      "args": [
+        {"name": "gimmickID", "unit": "ref", "default": 0, "label": "creates", "note": "Object to create."},
+        {"name": "posID", "unit": "ref", "default": 0, "color": "#66bbff", "label": "at", "note": "Object whose position is used."},
+        {"name": "revivalCount", "default": -1, "allow": [{"value": -1, "label": "unlimited"}], "note": "Times it is recreated."},
+        {"name": "delay", "unit": "notes", "default": 8}
+      ]
+    },
+    "AnimeChangeSensor": {
+      "category": "Triggers",
+      "note": "Changes the sequence of up to five objects, once.",
+      "args": [
+        {"name": "gimmick_1_id", "unit": "ref", "default": 0, "allow": [{"value": 0, "label": "none"}]},
+        {"name": "gimmick_1_seq", "unit": "seq", "default": 0, "of": "gimmick_1_id"},
+        {"name": "gimmick_2_id", "unit": "ref", "default": 0, "allow": [{"value": 0, "label": "none"}]},
+        {"name": "gimmick_2_seq", "unit": "seq", "default": 0, "of": "gimmick_2_id"},
+        {"name": "gimmick_3_id", "unit": "ref", "default": 0, "allow": [{"value": 0, "label": "none"}]},
+        {"name": "gimmick_3_seq", "unit": "seq", "default": 0, "of": "gimmick_3_id"},
+        {"name": "gimmick_4_id", "unit": "ref", "default": 0, "allow": [{"value": 0, "label": "none"}]},
+        {"name": "gimmick_4_seq", "unit": "seq", "default": 0, "of": "gimmick_4_id"},
+        {"name": "gimmick_5_id", "unit": "ref", "default": 0, "allow": [{"value": 0, "label": "none"}]},
+        {"name": "gimmick_5_seq", "unit": "seq", "default": 0, "of": "gimmick_5_id"}
+      ]
+    },
+    "BombCheck": {
+      "category": "Triggers",
+      "note": "Sets a map flag once a map value is reached.",
+      "args": [
+        {"name": "mapValueId", "default": 0},
+        {"name": "count", "default": 1},
+        {"name": "mapFlagId", "unit": "flag", "default": 0}
+      ]
+    },
+    "CallDemoOnTouch": {
+      "category": "Triggers",
+      "note": "Plays a demo each time it is touched.",
+      "args": [
+        {"name": "demoId", "unit": "demo", "default": 0, "note": "Demo to play."}
+      ]
+    },
+    "CallDemoOnTouchOnce": {
+      "category": "Triggers",
+      "note": "Plays a demo the first time it is touched.",
+      "args": [
+        {"name": "demoId", "unit": "demo", "default": 0, "note": "Demo to play."}
+      ]
+    },
+    "DoorSwitch": {
+      "category": "Triggers",
+      "note": "Opens a door while touched.",
+      "args": [
+        {"name": "doorId", "unit": "ref", "default": 0, "note": "Door."},
+        {"name": "closeWait", "unit": "notes", "default": 2, "note": "Delay before closing."}
+      ]
+    },
+    "DoorSwitchR": {
+      "category": "Triggers",
+      "note": "Closes a door while touched.",
+      "args": [
+        {"name": "doorId", "unit": "ref", "default": 0, "note": "Door."},
+        {"name": "openWait", "unit": "notes", "default": 2, "note": "Delay before opening."}
+      ]
+    },
+    "FlagOffSwitch": {
+      "category": "Triggers",
+      "note": "Clears a map flag when touched.",
+      "args": [
+        {"name": "MapFlagNo", "unit": "flag", "default": 0}
+      ]
+    },
+    "FlagOnOffSwitch": {
+      "category": "Triggers",
+      "note": "Toggles a map flag when touched.",
+      "args": [
+        {"name": "MapFlagNo", "unit": "flag", "default": 0}
+      ]
+    },
+    "FlagOnSwitch": {
+      "category": "Triggers",
+      "note": "Sets a map flag when touched.",
+      "args": [
+        {"name": "MapFlagNo", "unit": "flag", "default": 0}
+      ]
+    },
+    "GimmickDeleteOnTouch": {
+      "category": "Triggers",
+      "note": "Deletes an object when touched.",
+      "args": [
+        {"name": "gimmickID", "unit": "ref", "default": 0, "label": "deletes", "note": "Object to delete."}
+      ]
+    },
+    "SeqChangeSensor": {
+      "category": "Triggers",
+      "note": "Changes the sequence of an object when touched.",
+      "args": [
+        {"name": "targetId", "unit": "ref", "default": 0, "note": "Object to change."},
+        {"name": "seq", "unit": "seq", "default": 0, "of": "targetId", "note": "Sequence of the target."},
+        {"name": "count", "default": 1, "allow": [{"value": -1, "label": "unlimited"}], "note": "Times it works."}
+      ]
+    },
+    "SetActionStage": {
+      "category": "Triggers",
+      "note": "Switches to an action stage when touched."
+    },
+    "SetDirectionOnTouch": {
+      "category": "Triggers",
+      "note": "Turns the player.",
+      "args": [
+        {"name": "direction", "default": 1, "type": "enum", "options": [{"value": 1, "label": "right"}, {"value": -1, "label": "left"}]}
+      ]
+    },
+    "SkateOnTouch": {
+      "category": "Triggers",
+      "note": "Starts or stops skating when touched.",
+      "args": [
+        {"name": "type", "default": 2, "type": "enum", "options": [{"value": 0, "label": "start or stop"}, {"value": 1, "label": "start"}, {"value": 2, "label": "stop"}]},
+        {"name": "direction", "default": 0, "note": "Facing when skating starts.", "type": "enum", "options": [{"value": 0, "label": "unchanged"}, {"value": 1, "label": "right"}, {"value": -1, "label": "left"}]}
+      ]
+    },
+    "StateChangeSensor": {
+      "category": "Triggers",
+      "note": "Sets the script state of an object when touched.",
+      "args": [
+        {"name": "gimmickId", "unit": "ref", "default": 0, "note": "Object to change."},
+        {"name": "touchStartState", "default": 1, "note": "State given to its first script."},
+        {"name": "changeCount", "default": 1, "allow": [{"value": -1, "label": "unlimited"}], "note": "Times it works."}
+      ]
+    },
+    "WaterControl": {
+      "category": "Water and wind",
+      "note": "Moves a water area when touched.",
+      "args": [
+        {"name": "waterId", "unit": "ref", "default": 0, "note": "Water to move."},
+        {"name": "moveNotes", "unit": "notes", "default": 8, "min": 0, "note": "How long a move takes."},
+        {"name": "upValue", "unit": "world", "default": 256, "note": "Negative raises the water."}
+      ],
+      "gizmos": [
+        {"type": "offset", "y": "upValue", "origin": "waterId"}
+      ]
+    },
+    "Water_Switch": {
+      "category": "Water and wind",
+      "note": "Moves while its script state is not 0.",
+      "args": [
+        {"name": "MoveNotes", "unit": "notes", "default": 4},
+        {"name": "UpValue", "unit": "world", "default": -256, "note": "Negative raises the water."}
+      ],
+      "gizmos": [
+        {"type": "offset", "y": "UpValue"}
+      ]
+    },
+    "Water_UpDown": {
+      "category": "Water and wind",
+      "note": "Rises and falls on the beat.",
+      "args": [
+        {"name": "UpWaitNotes", "unit": "notes", "default": 2},
+        {"name": "UpNotes", "unit": "notes", "default": 4},
+        {"name": "UpValue", "unit": "world", "default": -128, "note": "Negative raises the water."},
+        {"name": "DownWaitNotes", "unit": "notes", "default": 2},
+        {"name": "DownNotes", "unit": "notes", "default": 4}
+      ],
+      "gizmos": [
+        {"type": "offset", "y": "UpValue"}
+      ]
+    },
+    "Water_UpUp": {
+      "category": "Water and wind",
+      "note": "Moves once a map flag is set.",
+      "args": [
+        {"name": "MapFlagNo", "unit": "flag", "default": 0},
+        {"name": "UpValue", "unit": "world", "default": -1000},
+        {"name": "Notes", "unit": "notes", "default": 10}
+      ],
+      "gizmos": [
+        {"type": "offset", "y": "UpValue"}
+      ]
+    },
+    "WindBlow": {
+      "category": "Water and wind",
+      "note": "Pushes objects.",
+      "args": [
+        {"name": "speed", "unit": "world", "default": 0, "note": "Upward push per beat."},
+        {"name": "speedX", "unit": "world", "default": 0, "note": "Sideways push per beat."},
+        {"name": "notes", "unit": "notes", "default": -1, "allow": [{"value": -1, "label": "forever"}], "note": "Time it blows."},
+        {"name": "active", "type": "bool", "default": 1, "note": "Blows from the start."},
+        {"name": "infiniteJump", "type": "bool", "default": 0}
+      ],
+      "gizmos": [
+        {"type": "vector", "length": 0.25, "x": "speedX", "y": "speed", "scaleY": -1}
+      ]
+    }
+  }
+}

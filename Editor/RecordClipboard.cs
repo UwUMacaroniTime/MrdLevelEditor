@@ -6,11 +6,20 @@ namespace MrdLevelEditor.Editor;
 /// <summary>Copying records between places: fresh IDs, and references inside the copied set follow the copies.</summary>
 public static class RecordOps
 {
-    /// <summary>Script args that hold a record ID in the game's stages (demoId, dataId and mapValueId are not record IDs).</summary>
-    static readonly HashSet<string> RefArgs = new(StringComparer.OrdinalIgnoreCase)
-        { "gimmickID", "posID", "sensorId", "targetId", "waterId", "conveyorId", "ghostId" };
-
-    public static bool IsRefArg(string name) => RefArgs.Contains(name);
+    /// <summary>Every script argument that holds a record ID, as the script definitions say.</summary>
+    public static IEnumerable<(int Slot, int Arg, ArgDef Def, uint Id)> RefsOf(StageRecord r)
+    {
+        for (int s = 0; s < StageRecord.ScriptCount; s++)
+        {
+            var script = r.ScriptName(s);
+            if (script.Length == 0) continue;
+            for (int a = 0; a < StageRecord.ArgCount; a++)
+            {
+                var (name, v) = r.Arg(s, a);
+                if (name.Length > 0 && ScriptDefs.Current.Arg(script, name) is { } d && d.RefId(v) is { } id) yield return (s, a, d, id);
+            }
+        }
+    }
 
     /// <summary>ID 1 (camera view area) and ID 2 (player start) must stay unique, so they are never copied.</summary>
     public static List<StageRecord> Copyable(IEnumerable<StageRecord> recs) => recs.Where(r => r.Id > 2).ToList();
@@ -42,14 +51,11 @@ public static class RecordOps
     public static void ForEachRef(StageRecord r, Func<uint, uint> replace)
     {
         if (r.AnchorId != 0) r.AnchorId = replace(r.AnchorId);
-        for (int s = 0; s < StageRecord.ScriptCount; s++)
-            for (int a = 0; a < StageRecord.ArgCount; a++)
-            {
-                var (name, v) = r.Arg(s, a);
-                if (!IsRefArg(name) || v < 1 || v > uint.MaxValue || v != Math.Floor(v)) continue;
-                uint n = replace((uint)v);
-                if (n != (uint)v) r.SetArg(s, a, name, n);
-            }
+        foreach (var (s, a, _, id) in RefsOf(r).ToList())
+        {
+            uint n = replace(id);
+            if (n != id) r.SetArg(s, a, r.Arg(s, a).Name, n);
+        }
     }
 }
 

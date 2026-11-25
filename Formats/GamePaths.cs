@@ -13,8 +13,8 @@ public static class GamePaths
     public static string AnimeDat => AnimeDatIn(Root);
     public static string MapDir => Path.Combine(RomData, "Map");
     public static string MapDatabase => Path.Combine(RomData, "Database", "Map.dat");
+    public static string DemoDatabase => Path.Combine(RomData, "Database", "Demo.dat");
     public static string TextureCache => Path.Combine(GameData, "extracted", "textures");
-    public static string ScriptDir => Path.Combine(GameData, "extracted", "script");
     public static string Ykcmp => Path.Combine(Root, "modtools", "ykcmp.exe");
 
     static string SettingsFile => Path.Combine(AppContext.BaseDirectory, "gameroot.txt");
