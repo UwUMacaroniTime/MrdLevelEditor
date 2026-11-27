@@ -40,6 +40,22 @@ static class Program
             }
             return;
         }
+        if (args.Length >= 3 && args[0] == "--export-gif")
+        {
+            // --export-gif OUTDIR ANIME:SEQ... [--transparent] [--intro] : GIF of each sequence, game size up to 512 px
+            var o = new GifOptions { Intro = args.Contains("--intro") };
+            if (args.Contains("--transparent")) o.Background = null;
+            Directory.CreateDirectory(args[1]);
+            foreach (var a in args[2..].Where(x => !x.StartsWith("--")))
+            {
+                var p = a.Split(':');
+                if (p.Length != 2 || !int.TryParse(p[1], out int seq) || assets.GetAnime(p[0]) is not { } an || !an.Seqs.ContainsKey(seq)) { Environment.ExitCode = 1; continue; }
+                var x = new GifExporter(assets, an, seq);
+                if (x.NaturalSize(o) is not { } n) { Environment.ExitCode = 1; continue; }
+                x.Export(Path.Combine(args[1], $"{p[0]}_{seq}.gif"), o with { LongestSide = Math.Clamp(Math.Max(n.Width, n.Height), 16, 512) });
+            }
+            return;
+        }
         if (args.Length == 4 && args[0] == "--picker-shot")
         {
             // open the anime picker on ANIME/SEQ, wait for thumbnails, capture it, exit
