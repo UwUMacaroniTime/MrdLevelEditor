@@ -8,10 +8,14 @@ using BCnEncoder.Shared;
 namespace MrdLevelEditor.Formats;
 
 /// <summary>
-/// NMPLTEX1 texture: header (0x80) then a YKCMP blob holding a Tegra X1 block-linear surface (mip 0 first).
-/// +0x14 u16 format (6 BC7, 3 BC3, 2/1 per bits), +0x16 u16 bits per 4x4 block (0x40 BC1, 0x80 BC3/BC7, 0x200 RGBA8),
-/// +0x18 u32 width, +0x1c u32 height, +0x34 u8 log2 surface block height (GOBs), +0x35 u8 log2 width alignment (GOBs).
-/// Those two bytes fully describe the Tegra block-linear layout (checked against all 1074 textures' sizes).
+/// NMPLTEX1 texture: header (0x80) then the surface, mip 0 first (CImgDecoderNltex::decode, dev build 0x1f5870).
+/// +0x10 u32 version (0x64, 0x65), +0x14 u16 format (6 BC7, 3 BC3, 2/1 per bits), +0x16 u16 bits per 4x4 block
+/// (0x40 BC1, 0x80 BC3/BC7, 0x200 RGBA8), +0x18 u32 width, +0x1c u32 height, +0x20 u8 platform (1 PS4, 3 Switch),
+/// +0x25 u8 mip count, +0x26 u8 compressed (YKCMP), +0x28 u32 pitch, +0x2c u32 data size, +0x34 extra data (+0x30 in version 0x64).
+/// Switch: Tegra X1 block-linear; extra data = u8 log2 block height (GOBs), u8 log2 width alignment (GOBs). Those two bytes
+/// fully describe the layout (checked against all 1074 textures' sizes).
+/// PS4: tiles of 8x8 elements (pixels or 4x4 blocks) in Morton order, rows of tiles one after another, pitch elements wide
+/// (pixel-identical to the Switch textures of the same size).
 /// </summary>
 public static class Nltx
 {
@@ -22,11 +26,18 @@ public static class Nltx
         int fmt = BitConverter.ToUInt16(blob, p + 0x14);
         int bpb = BitConverter.ToUInt16(blob, p + 0x16);
         int w = BitConverter.ToInt32(blob, p + 0x18), h = BitConverter.ToInt32(blob, p + 0x1c);
-        int bhLog2 = blob[p + 0x34];        // surface block height (log2 GOBs)
-        int alignLog2 = blob[p + 0x35];     // width alignment (log2 GOBs)
-        int yk = IndexOf(blob, "YKCMP_V1", p);
-        if (yk < 0) throw new InvalidDataException("texture has no YKCMP payload");
-        var raw = Ykcmp.Decompress(blob, yk);
+        byte[] raw;
+        if (blob[p + 0x26] != 0)
+        {
+            int yk = IndexOf(blob, "YKCMP_V1", p);
+            if (yk < 0) throw new InvalidDataException("texture has no YKCMP payload");
+            raw = Ykcmp.Decompress(blob, yk);
+        }
+        else
+        {
+            int size = Math.Min(BitConverter.ToInt32(blob, p + 0x2c), blob.Length - p - 0x80);
+            raw = blob.AsSpan(p + 0x80, Math.Max(0, size)).ToArray();
+        }
 
         int bw, bpe;
         if (bpb == 0x200) { bw = 1; bpe = 4; }
@@ -34,11 +45,22 @@ public static class Nltx
         else throw new NotSupportedException($"bits per block 0x{bpb:x}");
 
         int wb = (w + bw - 1) / bw, hb = (h + bw - 1) / bw;
-        int bh = 1 << bhLog2;
-        int al = 1 << alignLog2;
-        int wg = (wb * bpe + 63) / 64;
-        wg = (wg + al - 1) / al * al;
-        var lin = Deswizzle(raw, wb, hb, bpe, bh, wg);
+        byte[] lin;
+        if (blob[p + 0x20] == PlatformPs4)
+        {
+            // the pitch is in bytes per pixel row, so a row of 4x4 blocks is four of them
+            int stride = BitConverter.ToInt32(blob, p + 0x28) * bw / bpe;
+            if (stride < wb || stride % 8 != 0) stride = (wb + 7) / 8 * 8;
+            lin = Untile(raw, wb, hb, bpe, stride);
+        }
+        else
+        {
+            int extra = p + (BitConverter.ToInt32(blob, p + 0x10) == 0x64 ? 0x30 : 0x34);
+            int bh = 1 << blob[extra], al = 1 << blob[extra + 1];       // block height, width alignment
+            int wg = (wb * bpe + 63) / 64;
+            wg = (wg + al - 1) / al * al;
+            lin = Deswizzle(raw, wb, hb, bpe, bh, wg);
+        }
 
         if (bpb == 0x200) return FromRgba(lin, wb, hb, w, h);
         var format = bpb == 0x40 ? CompressionFormat.Bc1WithAlpha : (fmt == 6 ? CompressionFormat.Bc7 : CompressionFormat.Bc3);
@@ -47,6 +69,22 @@ public static class Nltx
         return FromRgba(rgba, wb * 4, hb * 4, w, h);
     }
 
+
+    const int PlatformPs4 = 1;
+
+    /// <summary>PS4: 8x8 tiles of elements in Morton order.</summary>
+    static byte[] Untile(byte[] src, int w, int h, int bpe, int stride)
+    {
+        var dst = new byte[w * h * bpe];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                int morton = x & 1 | (y & 1) << 1 | (x & 2) << 1 | (y & 2) << 2 | (x & 4) << 2 | (y & 4) << 3;
+                long a = ((long)(y / 8) * (stride / 8) * 64 + x / 8 * 64 + morton) * bpe;
+                if (a + bpe <= src.Length) Buffer.BlockCopy(src, (int)a, dst, (y * w + x) * bpe, bpe);
+            }
+        return dst;
+    }
 
     static byte[] Deswizzle(byte[] src, int wblocks, int hblocks, int bpe, int bh, int wg)
     {

@@ -27,6 +27,8 @@ public sealed class Surface
     public long Bytes => Levels.Sum(l => (long)l.Px.Length);
     public int Width => Levels[0].Width;
     public int Height => Levels[0].Height;
+    /// <summary>Size that source rectangles are measured in. The original Switch data stores some textures at half of it.</summary>
+    public (int Width, int Height)? LogicalSize { get; init; }
 
     public Surface(int w, int h, byte[] premultipliedBgra)
     {
@@ -34,7 +36,7 @@ public sealed class Surface
         while (Levels[^1].Width > 8 && Levels[^1].Height > 8 && Levels.Count < 9) Levels.Add(Halve(Levels[^1]));
     }
 
-    public static Surface FromBitmap(Bitmap bmp)
+    public static Surface FromBitmap(Bitmap bmp, (int, int)? logicalSize = null)
     {
         int w = bmp.Width, h = bmp.Height;
         var px = new byte[w * h * 4];
@@ -49,7 +51,7 @@ public sealed class Surface
             px[i + 1] = (byte)((px[i + 1] * a + 127) / 255);
             px[i + 2] = (byte)((px[i + 2] * a + 127) / 255);
         }
-        return new Surface(w, h, px);
+        return new Surface(w, h, px) { LogicalSize = logicalSize };
     }
 
     static Level Halve(Level s)
@@ -131,12 +133,13 @@ public static unsafe class Raster
         if (y0 >= y1) return;
 
         // mip: keep at most ~2 texels per destination pixel
-        float texels = MathF.Max(MathF.Sqrt(inv.M11 * inv.M11 + inv.M12 * inv.M12), MathF.Sqrt(inv.M21 * inv.M21 + inv.M22 * inv.M22));
+        var (lgw, lgh) = tex.LogicalSize ?? (tex.Width, tex.Height);
+        float texels = (float)tex.Width / lgw * MathF.Max(MathF.Sqrt(inv.M11 * inv.M11 + inv.M12 * inv.M12), MathF.Sqrt(inv.M21 * inv.M21 + inv.M22 * inv.M22));
         int k = 0;
         while (k + 1 < tex.Levels.Count && texels >= 2f) { k++; texels *= 0.5f; }
         var lv = tex.Levels[k];
         int lw = lv.Width, lh = lv.Height;
-        float kx = (float)lw / tex.Width, ky = (float)lh / tex.Height;
+        float kx = (float)lw / lgw, ky = (float)lh / lgh;
 
         // sampling limits for clamp mode: the texture edge, and the source rectangle (no bleeding from atlas neighbours)
         float uLo = Math.Clamp(src.X * kx, 0, lw - 1), uHi = Math.Clamp((src.X + w) * kx - 1, uLo, lw - 1);

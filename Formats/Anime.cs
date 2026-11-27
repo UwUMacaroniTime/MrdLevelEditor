@@ -252,9 +252,55 @@ public sealed class AssetLibrary
         }
     }
 
+    /// <summary>FNV-1a over the entry's size and its first and last bytes.</summary>
+    static uint Fingerprint(Fad f, Fad.Entry e)
+    {
+        uint h = 2166136261;
+        void Add(ReadOnlySpan<byte> d) { foreach (byte b in d) h = (h ^ b) * 16777619; }
+        Add(BitConverter.GetBytes(e.Size));
+        int n = Math.Min(0x400, e.Size);
+        Add(f.Read(e.Offset, n));
+        Add(f.Read(e.Offset + e.Size - n, n));
+        return h;
+    }
+
     Surface? GetTexture(Fad f, int idx)
     {
         uint gid = (f.Name == "anime.fad" ? 0u : 0x10000u) + (uint)idx;
+        // the thumbnails and the preview want the same textures at the same time: one thread loads, the other waits for it
+        object loading;
+        lock (gate)
+            if (!loaders.TryGetValue(gid, out loading!)) loaders[gid] = loading = new object();
+        lock (loading) return LoadTexture(f, idx, gid);
+    }
+
+    readonly Dictionary<uint, object> loaders = new();
+
+    static Surface? ReadCached(string path, (int, int)? logical)
+    {
+        if (!File.Exists(path)) return null;
+        try
+        {
+            using var tmp = new Bitmap(path);
+            return Surface.FromBitmap(tmp, logical);
+        }
+        catch (Exception) { return null; }       // unfinished or damaged: decode it again
+    }
+
+    static void WriteCached(string path, Bitmap bmp)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var tmp = $"{path}.{Guid.NewGuid():N}.tmp";      // appears under its real name only when complete
+            bmp.Save(tmp, ImageFormat.Png);
+            File.Move(tmp, path, true);
+        }
+        catch (Exception) { }                    // only a cache: the picture itself is fine
+    }
+
+    Surface? LoadTexture(Fad f, int idx, uint gid)
+    {
         lock (gate)
             if (textures.TryGetValue(gid, out var t))
             {
@@ -266,20 +312,17 @@ public sealed class AssetLibrary
             var e = f.Textures[idx];
             string fn = f.Name;
             string stem = e.Name.Contains('.') ? e.Name[..e.Name.LastIndexOf('.')] : e.Name;
-            string path = Path.Combine(GamePaths.TextureCache, $"{fn[..^4]}_{idx:0000}_{stem}.png");
+            // the name carries a fingerprint of the packed texture, so another Anime_EN.dat (PS4, modded) never gets these pictures
+            string path = Path.Combine(GamePaths.TextureCache, $"{fn[..^4]}_{idx:0000}_{stem}_{Fingerprint(f, e):x8}.png");
+            (int, int)? logical = e.Width > 0 && e.Height > 0 ? (e.Width, e.Height) : null;
             try
             {
-                if (File.Exists(path))
-                {
-                    using var tmp = new Bitmap(path);
-                    surf = Surface.FromBitmap(tmp);
-                }
-                else
+                surf = ReadCached(path, logical);
+                if (surf == null)
                 {
                     using var bmp = Nltx.Decode(f.Blob(e));
-                    surf = Surface.FromBitmap(bmp);
-                    Directory.CreateDirectory(GamePaths.TextureCache);
-                    bmp.Save(path, ImageFormat.Png);
+                    surf = Surface.FromBitmap(bmp, logical);
+                    WriteCached(path, bmp);
                 }
             }
             catch { surf = null; }
