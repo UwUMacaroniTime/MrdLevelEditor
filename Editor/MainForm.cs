@@ -28,7 +28,7 @@ public sealed class MainForm : Form
     readonly Dictionary<int, Header> headers = new();
     readonly HashSet<object> collapsed = new();
     readonly ComboBox groupBy = new() { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList };
-    const string ParallaxText = "PARALLAX (layer 5 only)";
+    const string ParallaxText = "PARALLAX";
     bool syncing, spriteDirty, bestCompression;
     ToolStripMenuItem miUndo = null!, miRedo = null!, miParallax = null!;
 
@@ -191,7 +191,7 @@ public sealed class MainForm : Form
             "Groups: Ctrl+G, Ctrl+Shift+G. Click selects the group, double click goes inside, Esc comes out, F2 renames\n" +
             "Ctrl+N new, Ctrl+D duplicate, Del delete, Ctrl+Z / Ctrl+Y undo/redo\n" +
             "Home: frame all, F: frame selection, Ctrl+F: find ID\n" +
-            "P: parallax preview (camera = view centre; only layer 5 can be clicked; the dashed frame is the game's screen)\n" +
+            "P: parallax preview\n" +
             "Save to a .dat writes a game-ready compressed stage (via ykcmp.exe); .dec writes raw records.",
             "Controls")));
 
@@ -838,7 +838,7 @@ public sealed class MainForm : Form
     {
         map.ShowRuntime = map.ShowRuntime || recs.Any(r => !r.SpawnOnLoad);
         map.Selection.Clear();
-        foreach (var r in recs.Where(map.Pickable)) map.Selection.Add(r);
+        foreach (var r in recs) map.Selection.Add(r);
         OnMapSelection();
         map.FrameSelection();
     }

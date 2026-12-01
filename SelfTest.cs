@@ -280,10 +280,11 @@ static class SelfTest
         Only(below); v.Press(c, true, false); Check("ctrl adds topmost", Sel(below, front));
         Only(above); v.Press(c, false, false); v.Press(c, false, true); Check("alt cycles on from the kept object", Sel(below));
         Only(far, below, back); v.Parallax = true;
-        Check("entering parallax drops other layers", Sel(below));
-        // cancel layer 4's and 6's shift by anchoring at the view centre, so they would be hit if pickable
+        Check("entering parallax keeps other layers", Sel(far, below, back));
+        // cancel layer 4's and 6's shift by anchoring at the view centre, so they sit under the click
         var atCentre = Add(100, 5, 5000, 5000); atCentre.ZOffset = -1; back.AnchorId = front.AnchorId = 100; v.RefreshOrder();
-        Only(); v.Press(c, false, false); Check("parallax picks layer 5 only", Sel(above));
+        Only(); v.Press(c, false, false); Check("parallax picks other layers", Sel(front));
+        v.DragTo(new Point(c.X + 32, c.Y), true, false); v.Release(); Check("parallax drags other layers", front.X == 5032 && front.Y == 5000);
         return bad;
     }
 

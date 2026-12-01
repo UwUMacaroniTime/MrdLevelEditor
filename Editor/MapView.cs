@@ -26,7 +26,7 @@ public sealed class MapView : Control
     public int ActiveLayer = GameplayLayer;
     public bool IsLocked(StageRecord r) => r.Layer >= 0 && r.Layer < LockedLayers.Length && LockedLayers[r.Layer];
     /// <summary>May be clicked and changed on the map.</summary>
-    public bool Editable(StageRecord r) => Pickable(r) && !IsLocked(r) && Passes(r) && !ScreenFixed(r);
+    public bool Editable(StageRecord r) => !IsLocked(r) && Passes(r) && !ScreenFixed(r);
     /// <summary>Layer visibility or locks changed: what can no longer be touched is no longer selected.</summary>
     public void LayersChanged()
     {
@@ -561,7 +561,6 @@ public sealed class MapView : Control
     bool parallax;
     public const int GameplayLayer = 5;
 
-    /// <summary>Show layers displaced as the game's perspective camera would from the view centre; only layer 5 can be picked.</summary>
     public bool Parallax
     {
         get => parallax;
@@ -569,7 +568,6 @@ public sealed class MapView : Control
         {
             if (parallax == value) return;
             parallax = value;
-            if (value) Selection.RemoveWhere(r => !Pickable(r));
             SelectionChanged?.Invoke();
             Invalidate();
         }
@@ -607,8 +605,6 @@ public sealed class MapView : Control
             return new((Width - w) / 2, (Height - h) / 2, w, h);
         }
     }
-
-    public bool Pickable(StageRecord r) => !parallax || r.Layer == GameplayLayer;
 
     float FactorOf(StageRecord r) => parallax && r.Flat == 0 ? mapDb.Factor(r.Layer) : 0;
 
@@ -883,7 +879,7 @@ public sealed class MapView : Control
         for (int i = order.Count - 1; i >= 0; i--)
         {
             var r = order[i];
-            if (Picking ? !Passes(r) || !Pickable(r) || ScreenFixed(r) : !Editable(r)) continue;     // a reference may lead to a locked layer
+            if (Picking ? !Passes(r) || ScreenFixed(r) : !Editable(r)) continue;     // a reference may lead to a locked layer
             var h = Hit(r, p);
             if (h == HitStrength.Solid) solid.Add(r); else if (h == HitStrength.Faint) faint.Add(r);
         }
