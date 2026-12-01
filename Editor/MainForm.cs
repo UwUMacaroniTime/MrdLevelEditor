@@ -423,7 +423,7 @@ public sealed class MainForm : Form
     /// <summary>View, locks and active layer, when nothing else changed and the file is there already.</summary>
     void SaveQuietly()
     {
-        if (stage?.Path == null || undo.Dirty || noQuietSave || !File.Exists(Companion.PathFor(stage.Path))) return;
+        if (stage?.Path == null || undo.Dirty || noQuietSave || !Companion.Exists(stage.Path)) return;
         SyncCompanion();
         meta.View = map.CurrentView;
         try { meta.Save(stage.Path, stage); }

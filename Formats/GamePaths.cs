@@ -14,7 +14,9 @@ public static class GamePaths
     public static string MapDir => Path.Combine(RomData, "Map");
     public static string MapDatabase => Path.Combine(RomData, "Database", "Map.dat");
     public static string DemoDatabase => Path.Combine(RomData, "Database", "Demo.dat");
-    public static string TextureCache => Path.Combine(GameData, "extracted", "textures");
+    /// <summary>Things the editor works out from the game files and keeps to save time, beside the editor itself.</summary>
+    public static string Cache => Path.Combine(AppContext.BaseDirectory, "cache");
+    public static string TextureCache => Path.Combine(Cache, "textures");
     public static string Ykcmp => Path.Combine(Root, "modtools", "ykcmp.exe");
 
     static string SettingsFile => Path.Combine(AppContext.BaseDirectory, "gameroot.txt");

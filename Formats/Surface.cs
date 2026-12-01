@@ -43,6 +43,12 @@ public sealed class Surface
         var d = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
         try { for (int y = 0; y < h; y++) Marshal.Copy(d.Scan0 + y * d.Stride, px, y * w * 4, w * 4); }
         finally { bmp.UnlockBits(d); }
+        return FromStraight(w, h, px, logicalSize);
+    }
+
+    /// <summary>From BGRA pixels that are not premultiplied (the array is taken over, not copied).</summary>
+    public static Surface FromStraight(int w, int h, byte[] px, (int, int)? logicalSize = null)
+    {
         for (int i = 0; i < px.Length; i += 4)
         {
             int a = px[i + 3];

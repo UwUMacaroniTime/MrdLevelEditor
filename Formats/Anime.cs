@@ -2,6 +2,8 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Numerics;
+using System.Runtime.InteropServices;
+using SkiaSharp;
 
 namespace MrdLevelEditor.Formats;
 
@@ -281,19 +283,34 @@ public sealed class AssetLibrary
         if (!File.Exists(path)) return null;
         try
         {
-            using var tmp = new Bitmap(path);
-            return Surface.FromBitmap(tmp, logical);
+            using var img = SKBitmap.Decode(path, new SKImageInfo(0, 0, SKColorType.Bgra8888, SKAlphaType.Unpremul)) ?? throw new InvalidDataException();
+            using var bgra = img.ColorType == SKColorType.Bgra8888 && img.AlphaType == SKAlphaType.Unpremul ? null : new SKBitmap(new SKImageInfo(img.Width, img.Height, SKColorType.Bgra8888, SKAlphaType.Unpremul));
+            if (bgra != null && !img.CopyTo(bgra, SKColorType.Bgra8888)) throw new InvalidDataException();
+            var src = bgra ?? img;
+            var px = new byte[src.Width * src.Height * 4];
+            for (int y = 0; y < src.Height; y++)
+                Marshal.Copy(src.GetPixels() + y * src.RowBytes, px, y * src.Width * 4, src.Width * 4);
+            return Surface.FromStraight(src.Width, src.Height, px, logical);
         }
         catch (Exception) { return null; }       // unfinished or damaged: decode it again
     }
 
+    /// <summary>Lossless WebP, so a cached texture is exactly the decoded one.</summary>
     static void WriteCached(string path, Bitmap bmp)
     {
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var tmp = $"{path}.{Guid.NewGuid():N}.tmp";      // appears under its real name only when complete
-            bmp.Save(tmp, ImageFormat.Png);
+            var d = bmp.LockBits(new Rectangle(0, 0, bmp.Width, bmp.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                var info = new SKImageInfo(bmp.Width, bmp.Height, SKColorType.Bgra8888, SKAlphaType.Unpremul);
+                using var pix = new SKPixmap(info, d.Scan0, d.Stride);
+                using var data = pix.Encode(new SKWebpEncoderOptions(SKWebpEncoderCompression.Lossless, 75)) ?? throw new IOException("WebP encoding failed");
+                using (var f = File.Create(tmp)) data.SaveTo(f);
+            }
+            finally { bmp.UnlockBits(d); }
             File.Move(tmp, path, true);
         }
         catch (Exception) { }                    // only a cache: the picture itself is fine
@@ -313,7 +330,7 @@ public sealed class AssetLibrary
             string fn = f.Name;
             string stem = e.Name.Contains('.') ? e.Name[..e.Name.LastIndexOf('.')] : e.Name;
             // the name carries a fingerprint of the packed texture, so another Anime_EN.dat (PS4, modded) never gets these pictures
-            string path = Path.Combine(GamePaths.TextureCache, $"{fn[..^4]}_{idx:0000}_{stem}_{Fingerprint(f, e):x8}.png");
+            string path = Path.Combine(GamePaths.TextureCache, $"{fn[..^4]}_{idx:0000}_{stem}_{Fingerprint(f, e):x8}.webp");
             (int, int)? logical = e.Width > 0 && e.Height > 0 ? (e.Width, e.Height) : null;
             try
             {

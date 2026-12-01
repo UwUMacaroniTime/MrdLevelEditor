@@ -1,3 +1,4 @@
+using System.Formats.Cbor;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -29,14 +30,18 @@ public sealed class MetaBlock
 }
 
 /// <summary>
-/// What the editor knows about a stage that the stage file has no room for, stored beside it as "&lt;stage file&gt;.mrd.json".
+/// What the editor knows about a stage that the stage file has no room for, stored beside it as "&lt;stage file&gt;.mrd.cbor".
 /// In memory everything hangs on the record object itself, so it survives ID edits, undo and redo;
 /// on disk a record is found by ID plus its position among the records sharing that ID.
+/// Older editors wrote the same fields as "&lt;stage file&gt;.mrd.json": that is still read, and replaced on the next save.
 /// </summary>
 public sealed class Companion
 {
     public const int CurrentVersion = 1;
-    public static string PathFor(string stagePath) => stagePath + ".mrd.json";
+    public static string PathFor(string stagePath) => stagePath + ".mrd.cbor";
+    public static string LegacyPathFor(string stagePath) => stagePath + ".mrd.json";
+    /// <summary>Whether the stage has a companion file, in either format.</summary>
+    public static bool Exists(string stagePath) => File.Exists(PathFor(stagePath)) || File.Exists(LegacyPathFor(stagePath));
 
     sealed class ObjectEntry { public uint Id { get; set; } public int Nth { get; set; } public string? Name { get; set; } public int? Group { get; set; } }
     sealed class GroupEntry { public int Id { get; set; } public string Name { get; set; } = ""; public int Color { get; set; } public int? Parent { get; set; } }
@@ -49,20 +54,19 @@ public sealed class Companion
         public List<int>? LockedLayers { get; set; }
         public List<GroupEntry>? Groups { get; set; }
         public List<ObjectEntry>? Objects { get; set; }
-        [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; set; }
+        /// <summary>Fields this editor doesn't know, kept as encoded CBOR so they survive a save.</summary>
+        [JsonIgnore] public Dictionary<string, byte[]>? Extra { get; set; }
+        [JsonExtensionData] public Dictionary<string, JsonElement>? JsonExtra { get; set; }
     }
 
-    static readonly JsonSerializerOptions Json = new()
-    {
-        WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-    };
+    static readonly JsonSerializerOptions Json = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
     readonly Dictionary<StageRecord, string> names = new();
     readonly Dictionary<StageRecord, ObjectGroup> groupOf = new();
     readonly List<(ObjectEntry Entry, ObjectGroup? Group)> orphans = new();
-    Dictionary<string, JsonElement>? extra;
-    string? savedText;
+    Dictionary<string, byte[]>? extra;
+    byte[]? savedBytes;
+    string? legacyPath;         // the .mrd.json this was read from, removed once the .mrd.cbor is written
 
     public (float X, float Y, float Zoom)? View { get; set; }
     public int ActiveLayer { get; set; } = 5;
@@ -141,15 +145,20 @@ public sealed class Companion
     {
         var c = new Companion();
         var path = PathFor(stagePath);
-        if (!File.Exists(path)) return c;
+        bool legacy = !File.Exists(path);
+        if (legacy)
+        {
+            path = LegacyPathFor(stagePath);
+            if (!File.Exists(path)) return c;
+        }
         FileData d;
         try
         {
-            var text = File.ReadAllText(path);
-            d = JsonSerializer.Deserialize<FileData>(text, Json) ?? throw new InvalidDataException("empty file");
-            c.savedText = text;
+            if (legacy) { d = FromJson(File.ReadAllText(path)); c.legacyPath = path; }
+            else { var bytes = File.ReadAllBytes(path); d = Decode(bytes); c.savedBytes = bytes; }
         }
-        catch (Exception ex) when (ex is JsonException or InvalidDataException or NotSupportedException)
+        catch (Exception ex) when (ex is CborContentException or InvalidOperationException or JsonException or InvalidDataException
+                                       or NotSupportedException or FormatException or OverflowException)
         {
             var bad = $"{path}.{DateTime.Now:yyyyMMdd-HHmmss}.bad";
             try { File.Move(path, bad); c.Warning = $"{Path.GetFileName(path)} could not be read ({ex.Message}). It was kept as {Path.GetFileName(bad)}."; }
@@ -192,7 +201,7 @@ public sealed class Companion
         return c;
     }
 
-    string Serialize(StageFile st)
+    byte[] Serialize(StageFile st)
     {
         var d = new FileData { Extra = extra };
         if (View is { } v) d.View = new() { X = v.X, Y = v.Y, Zoom = v.Zoom };
@@ -218,26 +227,218 @@ public sealed class Companion
             if (o.Nth < nth.GetValueOrDefault(o.Id)) continue;
             (d.Objects ??= new()).Add(new() { Id = o.Id, Nth = o.Nth, Name = o.Name, Group = g != null ? gid[g] : null });
         }
-        return JsonSerializer.Serialize(d, Json);
+        return Encode(d);
     }
 
-    static readonly string Nothing = new Companion().Serialize(new StageFile());
-    public bool IsEmpty(StageFile st) => Serialize(st) == Nothing;
+    static readonly byte[] Nothing = new Companion().Serialize(new StageFile());
+    public bool IsEmpty(StageFile st) => Serialize(st).AsSpan().SequenceEqual(Nothing);
 
     /// <summary>Write beside the stage. No file is made when there is nothing to keep.</summary>
     public void Save(string stagePath, StageFile st)
     {
         if (ReadOnly) return;
         var path = PathFor(stagePath);
-        var text = Serialize(st);
-        if (text == Nothing && !File.Exists(path)) return;
-        if (text == savedText && File.Exists(path)) return;
-        var tmp = path + ".tmp";
-        File.WriteAllText(tmp, text);
-        File.Move(tmp, path, true);
-        savedText = text;
+        var bytes = Serialize(st);
+        bool exists = File.Exists(path);
+        bool skip = exists ? savedBytes != null && bytes.AsSpan().SequenceEqual(savedBytes) : bytes.AsSpan().SequenceEqual(Nothing);
+        if (!skip)
+        {
+            var tmp = path + ".tmp";
+            File.WriteAllBytes(tmp, bytes);
+            File.Move(tmp, path, true);
+            savedBytes = bytes;
+        }
+        // everything the old file held is in the new one now (or there was nothing worth keeping)
+        if (legacyPath != null && legacyPath == LegacyPathFor(stagePath)) { File.Delete(legacyPath); legacyPath = null; }
+    }
+
+    // ---------------------------------------------------------------- CBOR
+
+    static byte[] Encode(FileData d)
+    {
+        var w = new CborWriter(CborConformanceMode.Lax);
+        var fields = new List<(string Key, Action Write)> { ("Version", () => w.WriteInt32(d.Version)) };
+        if (d.View is { } v)
+            fields.Add(("View", () =>
+            {
+                w.WriteStartMap(3);
+                w.WriteTextString("X"); w.WriteSingle(v.X);
+                w.WriteTextString("Y"); w.WriteSingle(v.Y);
+                w.WriteTextString("Zoom"); w.WriteSingle(v.Zoom);
+                w.WriteEndMap();
+            }));
+        if (d.ActiveLayer is { } al) fields.Add(("ActiveLayer", () => w.WriteInt32(al)));
+        if (d.LockedLayers is { } ll) fields.Add(("LockedLayers", () => WriteArray(w, ll, l => w.WriteInt32(l))));
+        if (d.Groups is { } gs)
+            fields.Add(("Groups", () => WriteArray(w, gs, g =>
+            {
+                w.WriteStartMap(g.Parent != null ? 4 : 3);
+                w.WriteTextString("Id"); w.WriteInt32(g.Id);
+                w.WriteTextString("Name"); w.WriteTextString(g.Name);
+                w.WriteTextString("Color"); w.WriteInt32(g.Color);
+                if (g.Parent is { } p) { w.WriteTextString("Parent"); w.WriteInt32(p); }
+                w.WriteEndMap();
+            })));
+        if (d.Objects is { } os)
+            fields.Add(("Objects", () => WriteArray(w, os, o =>
+            {
+                w.WriteStartMap(2 + (o.Name != null ? 1 : 0) + (o.Group != null ? 1 : 0));
+                w.WriteTextString("Id"); w.WriteUInt32(o.Id);
+                w.WriteTextString("Nth"); w.WriteInt32(o.Nth);
+                if (o.Name is { } n) { w.WriteTextString("Name"); w.WriteTextString(n); }
+                if (o.Group is { } g) { w.WriteTextString("Group"); w.WriteInt32(g); }
+                w.WriteEndMap();
+            })));
+        foreach (var (k, val) in d.Extra ?? new()) fields.Add((k, () => w.WriteEncodedValue(val)));
+        w.WriteStartMap(fields.Count);
+        foreach (var (k, write) in fields) { w.WriteTextString(k); write(); }
+        w.WriteEndMap();
+        return w.Encode();
+    }
+
+    static void WriteArray<T>(CborWriter w, List<T> items, Action<T> write)
+    {
+        w.WriteStartArray(items.Count);
+        foreach (var i in items) write(i);
+        w.WriteEndArray();
+    }
+
+    static FileData Decode(byte[] bytes)
+    {
+        var r = new CborReader(bytes, CborConformanceMode.Lax);
+        if (r.PeekState() != CborReaderState.StartMap) throw new InvalidDataException("not a CBOR map");
+        var d = new FileData();
+        ReadMap(r, key =>
+        {
+            switch (key)
+            {
+                case "Version": d.Version = r.ReadInt32(); break;
+                case "View":
+                    var v = d.View = new();
+                    ReadMap(r, k =>
+                    {
+                        switch (k) { case "X": v.X = ReadFloat(r); break; case "Y": v.Y = ReadFloat(r); break; case "Zoom": v.Zoom = ReadFloat(r); break; default: r.SkipValue(); break; }
+                    });
+                    break;
+                case "ActiveLayer": d.ActiveLayer = ReadOptInt(r); break;
+                case "LockedLayers": d.LockedLayers = ReadArray(r, r.ReadInt32); break;
+                case "Groups":
+                    d.Groups = ReadArray(r, () =>
+                    {
+                        var g = new GroupEntry();
+                        ReadMap(r, k =>
+                        {
+                            switch (k)
+                            {
+                                case "Id": g.Id = r.ReadInt32(); break;
+                                case "Name": g.Name = ReadOptText(r) ?? ""; break;
+                                case "Color": g.Color = r.ReadInt32(); break;
+                                case "Parent": g.Parent = ReadOptInt(r); break;
+                                default: r.SkipValue(); break;
+                            }
+                        });
+                        return g;
+                    });
+                    break;
+                case "Objects":
+                    d.Objects = ReadArray(r, () =>
+                    {
+                        var o = new ObjectEntry();
+                        ReadMap(r, k =>
+                        {
+                            switch (k)
+                            {
+                                case "Id": o.Id = r.ReadUInt32(); break;
+                                case "Nth": o.Nth = r.ReadInt32(); break;
+                                case "Name": o.Name = ReadOptText(r); break;
+                                case "Group": o.Group = ReadOptInt(r); break;
+                                default: r.SkipValue(); break;
+                            }
+                        });
+                        return o;
+                    });
+                    break;
+                default: (d.Extra ??= new())[key] = r.ReadEncodedValue().ToArray(); break;
+            }
+        });
+        if (r.BytesRemaining != 0) throw new InvalidDataException("data after the end");
+        return d;
+    }
+
+    static void ReadMap(CborReader r, Action<string> field)
+    {
+        r.ReadStartMap();
+        while (r.PeekState() != CborReaderState.EndMap) field(r.ReadTextString());
+        r.ReadEndMap();
+    }
+
+    static List<T> ReadArray<T>(CborReader r, Func<T> item)
+    {
+        var list = new List<T>();
+        r.ReadStartArray();
+        while (r.PeekState() != CborReaderState.EndArray) list.Add(item());
+        r.ReadEndArray();
+        return list;
+    }
+
+    static float ReadFloat(CborReader r) =>
+        r.PeekState() is CborReaderState.UnsignedInteger or CborReaderState.NegativeInteger ? r.ReadInt64() : (float)r.ReadDouble();
+
+    static int? ReadOptInt(CborReader r)
+    {
+        if (r.PeekState() != CborReaderState.Null) return r.ReadInt32();
+        r.ReadNull();
+        return null;
+    }
+
+    static string? ReadOptText(CborReader r)
+    {
+        if (r.PeekState() != CborReaderState.Null) return r.ReadTextString();
+        r.ReadNull();
+        return null;
+    }
+
+    // ---------------------------------------------------------------- the old JSON file
+
+    static FileData FromJson(string text)
+    {
+        var d = JsonSerializer.Deserialize<FileData>(text, Json) ?? throw new InvalidDataException("empty file");
+        foreach (var (k, e) in d.JsonExtra ?? new())
+        {
+            var w = new CborWriter(CborConformanceMode.Lax);
+            WriteJson(w, e);
+            (d.Extra ??= new())[k] = w.Encode();
+        }
+        d.JsonExtra = null;
+        return d;
+    }
+
+    static void WriteJson(CborWriter w, JsonElement e)
+    {
+        switch (e.ValueKind)
+        {
+            case JsonValueKind.Object:
+                w.WriteStartMap(e.EnumerateObject().Count());
+                foreach (var p in e.EnumerateObject()) { w.WriteTextString(p.Name); WriteJson(w, p.Value); }
+                w.WriteEndMap();
+                break;
+            case JsonValueKind.Array:
+                w.WriteStartArray(e.GetArrayLength());
+                foreach (var x in e.EnumerateArray()) WriteJson(w, x);
+                w.WriteEndArray();
+                break;
+            case JsonValueKind.String: w.WriteTextString(e.GetString()!); break;
+            case JsonValueKind.Number:
+                if (e.TryGetInt64(out var l)) w.WriteInt64(l);
+                else if (e.TryGetUInt64(out var u)) w.WriteUInt64(u);
+                else w.WriteDouble(e.GetDouble());
+                break;
+            case JsonValueKind.True: w.WriteBoolean(true); break;
+            case JsonValueKind.False: w.WriteBoolean(false); break;
+            default: w.WriteNull(); break;
+        }
     }
 
     /// <summary>After a Save As: the new file is a different one, so a read-only original no longer matters.</summary>
-    public void Detach() { ReadOnly = false; savedText = null; }
+    public void Detach() { ReadOnly = false; savedBytes = null; legacyPath = null; }
 }
