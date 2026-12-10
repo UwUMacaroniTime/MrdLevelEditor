@@ -181,6 +181,8 @@ public sealed class AnimePickerEditor : UITypeEditor
 
     public override object? EditValue(ITypeDescriptorContext? context, IServiceProvider provider, object? value)
     {
+        // The main window applies it to the whole selection; the grid refreshes itself afterwards.
+        if (EditorContext.BrowseAnime is { } browse) { browse(); return value; }
         if (context?.Instance is not RecordProxy p || EditorContext.Assets == null || EditorContext.Sprites == null) return value;
         using var dlg = new AnimePicker(EditorContext.Assets, EditorContext.Sprites, p.Anime, p.Seq);
         if (dlg.ShowDialog() != DialogResult.OK || dlg.SelectedAnime == null) return value;

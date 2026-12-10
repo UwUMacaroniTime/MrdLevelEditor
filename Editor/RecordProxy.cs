@@ -15,6 +15,8 @@ public static class EditorContext
 {
     public static AssetLibrary? Assets;
     public static SpriteCache? Sprites;
+    /// <summary>Opens the anime picker for the whole selection (one undo step, skips locked layers).</summary>
+    public static Action? BrowseAnime;
 }
 
 /// <summary>PropertyGrid view of one record. Every set goes through <see cref="Edit"/> so it is undoable.</summary>
@@ -52,10 +54,11 @@ public sealed class RecordProxy
     [Category(CId), DisplayName("Spawn on load"), Description("Off = only exists after a script calls GimmickCreate(id).")]
     public bool SpawnOnLoad { get => r.SpawnOnLoad; set => Edit("Spawn on load", x => x.SpawnOnLoad = value); }
 
-    [Category(CVis), TypeConverter(typeof(AnimeNameConverter)), Editor(typeof(AnimePickerEditor), typeof(System.Drawing.Design.UITypeEditor)),
+    // No standard-values converters here: the PropertyGrid shows a dropdown arrow instead of the "..." button when a converter offers a value list.
+    [Category(CVis), Editor(typeof(AnimePickerEditor), typeof(System.Drawing.Design.UITypeEditor)),
      Description("Model/anime name, e.g. mt0400 (tiles), gi3010 (DreamPower). Click ... to browse with previews.")]
     public string Anime { get => r.AnimeName; set => Edit("Anime", x => x.AnimeName = value ?? ""); }
-    [Category(CVis), TypeConverter(typeof(SeqConverter)), Editor(typeof(AnimePickerEditor), typeof(System.Drawing.Design.UITypeEditor)),
+    [Category(CVis), Editor(typeof(AnimePickerEditor), typeof(System.Drawing.Design.UITypeEditor)),
      Description("Animation sequence inside the anime (tile variants for mt animes). Click ... to browse with previews.")]
     public int Seq { get => r.Seq; set => Edit("Seq", x => x.Seq = value); }
     [Category(CVis), DisplayName("Start frame")] public int StartFrame { get => r.StartFrame; set => Edit("Start frame", x => x.StartFrame = value); }
@@ -136,22 +139,3 @@ public sealed class HexUIntConverter : TypeConverter
         t == typeof(string) && v is uint u ? $"0x{u:X4}" : base.ConvertTo(c, ci, v, t);
 }
 
-public sealed class AnimeNameConverter : StringConverter
-{
-    public override bool GetStandardValuesSupported(ITypeDescriptorContext? c) => true;
-    public override bool GetStandardValuesExclusive(ITypeDescriptorContext? c) => false;
-    public override StandardValuesCollection GetStandardValues(ITypeDescriptorContext? c) =>
-        new((EditorContext.Assets?.AnimeNames ?? Array.Empty<string>()).OrderBy(n => n).Prepend("").ToList());
-}
-
-public sealed class SeqConverter : Int32Converter
-{
-    public override bool GetStandardValuesSupported(ITypeDescriptorContext? c) => true;
-    public override bool GetStandardValuesExclusive(ITypeDescriptorContext? c) => false;
-    public override StandardValuesCollection GetStandardValues(ITypeDescriptorContext? c)
-    {
-        var name = (c?.Instance as RecordProxy)?.Anime;
-        if (string.IsNullOrEmpty(name) || EditorContext.Assets == null) return new(new List<int>());
-        return new(EditorContext.Assets.SeqIds(name).ToList());
-    }
-}

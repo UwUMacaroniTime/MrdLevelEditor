@@ -39,6 +39,8 @@ public sealed class MainForm : Form
         sprites = new SpriteCache(assets);
         map.Sprites = sprites;
         EditorContext.Sprites = sprites;
+        // deferred so the picker (and its props.Refresh) runs after the PropertyGrid has finished its own edit call
+        EditorContext.BrowseAnime = () => BeginInvoke(ChangeAnime);
         prefabPanel = new PrefabPanel(prefabs, sprites) { Dock = DockStyle.Fill };
         layers = new LayerPanel(map) { Dock = DockStyle.Bottom };
         Text = "Mad Rat Dead Level Editor";
@@ -66,7 +68,6 @@ public sealed class MainForm : Form
         layers.ActiveChanged += () => { SyncCompanion(); ShowLayer(); };
         prefabPanel.Place += p => PlacePrefab(p, map.SnapWorld(map.ViewCenterWorld));
         if (prefabs.Warning != null) Shown += (_, _) => MessageBox.Show(this, prefabs.Warning, "Prefabs");
-        map.ObjectDoubleClicked += r => { if (!string.IsNullOrEmpty(r.AnimeName)) ChangeAnime(); };
         map.CursorWorld += p => stCursor.Text = $"x {p.X:0}  y {p.Y:0}   zoom {map.Zoom:0.###}   {map.LastSpriteMs:0} ms";
         scripts.EditCallback = EditRecord;
         scripts.FindRecord = map.ById;

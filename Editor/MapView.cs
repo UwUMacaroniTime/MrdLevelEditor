@@ -75,14 +75,12 @@ public sealed class MapView : Control
     public event Action? SelectionChanged;
     public event Action<List<(StageRecord R, int OldX, int OldY, int NewX, int NewY)>>? MoveCommitted;
     public event Action<PointF>? CursorWorld;
-    public event Action<StageRecord>? ObjectDoubleClicked;
 
     protected override void OnMouseDoubleClick(MouseEventArgs e)
     {
         base.OnMouseDoubleClick(e);
         if (e.Button != MouseButtons.Left || Stage == null || pickedOnLastPress) return;
-        if (Open(e.Location)) return;
-        if (Selection.Count == 1) ObjectDoubleClicked?.Invoke(Selection.First());
+        Open(e.Location);
     }
 
     /// <summary>Double click: go into the group under the point. False if there is none.</summary>
