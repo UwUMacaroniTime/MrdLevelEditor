@@ -83,10 +83,10 @@
     {
       "Name": "Enemy 007 - Yellow + Sensor (Move to world pos)",
       "Category": "Enemies",
-      "Note": "Waits for its sensor area, then moves to the set world pos",
+      "Note": "Waits for its sensor area, then flies to a point. The point is in world coordinates: drag it (movePosX / movePosY) after placing.",
       "Records": [
         "u8HHwPCdkYEhPdPQwNyAgWEvu9T/X/UMDFwMDAyMUAwCrEDMzEA8YILSKUgYBYAM5ldHSDAyIlsHBv+BAMVAENc1LzW3Mt7AwJxhYEBxal5xfpFnClGKnyxzyM0vSw3IL44gSr3EN5j6SKLUf7h8AKQ+uCA1lTgHRTowjIJRMApGwSgYBaNgFIyCUTAK6AYA",
-        "K+JmYPjOyMDAkGlsaGHAwLCXXer/r3oGMGBiQABWIAYpY3j1/3/D9///kaQYGjhgkhAazIeCFCSMApiQFID1MaKrYPj/H8keFiB+D+QGlySWpDpnJOalpwan5hXnFzHQF6Rn5uZmJmd7phCpviS/NDkD6OiiErDLCapPBnvNOb80r4QI0z/YM4yCUTAKRsEoGAWjYBSMglEwCgYtAAA="
+        "7c3BCYBADATAvUPxwA6sQvFjQX782oCVWZNPQYUYD+WiHQg7sOSRDRlLYHUAhrbpamAuKtkmRB5Jrrlq2EVwaKzwLO8Z0qo3efGmEO/ctwER8yfTLAIiIiIiIqLfOAE="
       ]
     },
     {
@@ -103,7 +103,7 @@
       "Note": "Waits for its sensor area, then moves to the set local pos",
       "Records": [
         "m8HBwPCVkYEhPdPQwNCAgWEvu9T/X/UMDFwMDAyMUAwCrEDMzEA8YILSKUgYBYAM5ldHSDAyIlsHBv+BAMXAj0Cua15qbmU82K0DAopT84rzizxTiFK8Z6FDbn5ZagQJ5oPURxKtuuUASH1wQWoqUQ5SqHFgGAWjYBSMglEwCkbBKBgFo2AU0A0AAA==",
-        "u8fBwPCVkYGBIdPQwNCAgWEvu9T/X/UMYMDEgACsQAxSxsDMwNDw7/9/BmTABJOE0kgaU5Awhh4GJAlGRnQVDP//I9nDAsQvgVz3zNzczORsl9Sc1JJU/7yQ/NLkDAY6gnSI/Z4uDKNgFIyCoQag5YdvYnZqEbT4oGteJqn8MFjoUJBfTLz7gOpzgR5zzi/NKyFKwwf7lNScxEq//JLU4tG0MQpGwbAqP4CApPIDCEbLj1EwCmgHAA=="
+        "7c3BCYAwDAXQ36KYGZyi3cmLUziZq3jvAF5UiLUojW4g/AefHPJDFgFWB2CMIQZg7nrdJhQeVZtz1bCr4six5FneU+pqMHnxplDu3LcBVfOnyUkKIiIiIiKi3zgB"
       ]
     },
     {
@@ -112,16 +112,16 @@
       "Note": "Waits for its sensor area, then moves to the set local pos",
       "Records": [
         "C2BlYDjDwMCQnmloYG7AwLCXXer/r3oGBi6gGCMUgwBQGQMzA/GACUqnIGEUADKYXx0hwciIbB0Y/AcCFANBXNe81NzKeANDA4aBAcWpecX5RZ4pRClesdshN78sNYIE80HqI4lW3QE2P7ggNZU4BxU4MIyCUTAKRsEoGAWjYBSMglEwCugGAA==",
-        "7czRCYAwDATQS6m4gy7R7uSPU+g4LuEGLuIK/sRWqqZuINyDg1wIWXpgQzLGEAOwtp0eEy4OryZF7sGjMsPsfOnFYFJx5iAT+V5Ak6fk/7uCiIiIiIjoN04="
+        "7c3RCYAwDATQa1HsDLpEu5M/TuE6LuEGLuIKKsRYlEY3EO7BkUASMnXAAjWkmCIwN61sIzKPota4q9lFcGis8AzvGsqoN3nxZiHfue8GRMyfSrMKiIiIiIiIfuME"
       ]
     },
     {
       "Name": "Enemy 011 - Skull + Sensor (move to local pos)",
       "Category": "Enemies",
-      "Note": "Waits for its sensor area.",
+      "Note": "Waits for its sensor area, then moves by moveX / moveY.",
       "Records": [
         "28fFwPCVkYEhPdPQwNiAgWEvu9T/X/UMDEBhBkYoBgFWIGZmIB4wQekUIJ7z////FHQFIIP51SEKwHxGZOvAAKjtP4qBH4Fc17zU3Mp4A0NDhoEBxal5xflFnilEKZ6x3CE3vyw1ggTzQeojiVZdADY/uCA1lTgHJTgwjIJRMApGwSgYBaNgFIyCUTAK6AYA",
-        "7c3BCYAwDAXQ36B4cAOnqLiSF6ewi7mB63jxYLQRaXQD4T8IgeSHrC2wBQBTH4cILE2n+wwjKOqrcgyqmg5Vt0KSZ3n35A5HVy/iAnYXvon8qvypbAAiIiIiIqLfOAE="
+        "7c3RCYAwDATQa1EsuIFTVFzJH6dwsm7gOv6oEGtQGt1AuAdHoLnQpQVWB2Dq4xCB1HSyzVAeRZ1z1bCL4MixwrO8Zyir0eTFm4LeuW8DIuafSh9ARERERET0Gyc="
       ]
     },
     {
@@ -183,9 +183,135 @@
     {
       "Name": "Death area",
       "Category": "Hazards",
-      "Note": "",
+      "Note": "Stops auto-scroll and kills the player when touched",
       "Records": [
         "u8bNwJDBAASZxgYWBgwMe9ml/v+qZwADJgYEYEXjgwUYoTQMMDJggBQkjAKY0PiMmJr/AwGcwwIWYGBwScxNTE/1zwvJL03OYKA/SAHbT6TijsMOBfnlqUXEGu7Q75CYl55DrPEMDWEOmcVu+UXJqS7EOeuDPcMoGAUjGLikJpZkOBalJo4GxSgYBaNgFIyCUTAK6AQA"
+      ]
+    },
+    {
+      "Name": "Neon Flame",
+      "Category": "Hazards",
+      "Note": "Hurts on touch. Switches between two looks every 2 notes (AnimeChange).",
+      "Records": [
+        "6+pgZEhlYGBIzzQwMDNggIMQFQYGRgSXgRWImZH4C/79/w+jFZgYEIqBNIjPCuWmIGEUwITGZ2REV8Hw/z/EDjBgAQswMLgk5iamp/rnheSXJmcw0B+kgO0nUnHHYYeC/PLUIqJN73RIzEvPSSVavZ9DZrFbflFyqgspzhoFo2CkAse8zNxU5wxgNhuY3FKemFnil1+S6pxfmldChPri1EJDog3XOuSQBzObOF0OQPONiDZfH8l8I6LNNyY+dD7sh5tPlK4P9kDzTcgy34Ro803JMt+UOPNHc+QoGAWjYBSMDAAA"
+      ]
+    },
+    {
+      "Name": "Neon Flame (Perm)",
+      "Category": "Hazards",
+      "Note": "Hurts on touch. Always the same look.",
+      "Records": [
+        "Y+tiZEhlYGBIzzQwMDNggIMQFQYGRgSXgRWImZH4C/79/w+jFZgYEIqBNIjPCuWmIGEUwITGZ2REV8Hw/z/EDjBgAQswMLgk5iamp/rnheSXJmcw0B+kgO0nUnHHYYeC/PLUIqJN73RIzEvPSSVavZ9DZrFbflFyqgspzhoFo2AUjIJRMApGwSgYBaNgFNAHAAA="
+      ]
+    },
+    {
+      "Name": "Neon Flame Mini",
+      "Category": "Hazards",
+      "Note": "Hurts on touch. Switches between two looks every 2 notes (AnimeChange).",
+      "Records": [
+        "u9LJyJDKwMCQnmlgYGbAAAfzhBkYGBFcBlYgZkbiL/j3/z+MVmBiQCgG0iA+K5SbgoRRABMan5ERXQXD//8QO8CABSzAwOCSmJuYnuqfF5JfmpzBQH+QArafSMUdhx0K8stTi4g2vdMhMS89J5Vo9X4OmcVu+UXJqS6kOGsUjIKRChzzMnNTnTOA2Wxgckt5YmaJX35JqnN+aV4JEeqLUwsNiTZ83maHPJjZxOlyAJpvRLT585HMNyLafGPiQ+fDfrj5ROn6YA8034Qs802INt+ULPNNiTN/NEeOglEwCkbByAAA"
+      ]
+    },
+    {
+      "Name": "Neon Flame Mini (Perm)",
+      "Category": "Hazards",
+      "Note": "Hurts on touch. Always the same look.",
+      "Records": [
+        "O9XJyJDKwMCQnmlgYGbAAAfzhBkYGBFcBlYgZkbiL/j3/z+MVmBiQCgG0iA+K5SbgoRRABMan5ERXQXD//8QO8CABSzAwOCSmJuYnuqfF5JfmpzBQH+QArafSMUdhx0K8stTi4g2vdMhMS89J5Vo9X4OmcVu+UXJqS6kOGsUjIJRMApGwSgYBaNgFIyCUUAfAAA="
+      ]
+    },
+    {
+      "Name": "Crystal Medium",
+      "Category": "Hazards",
+      "Note": "Hurts on touch.",
+      "Records": [
+        "e9LByJDKwMCQnmlgYGzAAAdTGBkYGBFcBlYgZmbADhpABEwxI4QPUq8FxClIGC9gZMQQ+g8EcA4LWICBwSUxNzE91T8vJL80OYOB/iAFbD+RijsOOxTkl6cWEW16p0NiXnpOKtHq/Rwyi93yi5JTXUhx1igYBaNgFIyCUTAKRsEoGAWjgD4AAA=="
+      ]
+    },
+    {
+      "Name": "Crystal Large",
+      "Category": "Hazards",
+      "Note": "Hurts on touch.",
+      "Records": [
+        "s+tkZEhlYGBIzzQwMDZggIN5jAwMjAguAysQMzNgBw0gAqaYEcIHqdcC4hQkjBcwMmII/QcCOIcFLMDA4JKYm5ie6p8Xkl+anMFAf5ACtp9IxR2HHQryy1OLiDa90yExLz0nlWj1fg6ZxW75RcmpLqQ4axSMglEwCkbBKBgFo2AUjIJRQB8AAA=="
+      ]
+    },
+    {
+      "Name": "Crystal Small",
+      "Category": "Hazards",
+      "Note": "Hurts on touch.",
+      "Records": [
+        "C+pkZEhlYGBIzzQwMDZggIMyRgYGRgSXgRWImRmwgwYQAVPMCOGD1GsBcQoSxgsYGTGE/gMBnMMCFmBgcEnMTUxP9c8LyS9NzmCgP0gB20+k4o7DDgX55alFRJve6ZCYl56TSrR6P4fMYrf8ouRUF1KcNQpGwSgYBaNgFIyCUTAKRsEooA8AAA=="
+      ]
+    },
+    {
+      "Name": "Parasite's Spinning Crescent",
+      "Category": "Hazards",
+      "Note": "Turns every two beats; rot = how far.",
+      "Records": [
+        "S+tkZEhlYGBIzzQwMDNgYNjLLvX/Vz0Dw0tmBgZGBgRgBWJmBuIBK5ROAeKzUIwXMDIyogv9BwK4NEMDSICBwSm/uDg+ILEosTizJDXevTSxKIWBnqAov4R4xQ1hDgyjYBSMglEwCkbBKBgFo2AUjIIRCwA="
+      ]
+    },
+    {
+      "Name": "Laser Plus",
+      "Category": "Hazards",
+      "Note": "Hurts on touch. Switches between two looks every 2 notes (AnimeChange).",
+      "Records": [
+        "y+lgZEhlYGBIzzQwMDNggIM9wgwMjAguAysQMyPxF/z7/x9GKzAxIBQDaRCfFcpNQcIogAmNz8iIroLh/3+IHWDAAhZgYHBJzE1MT/XPC8kvTc5goD9IAdtPpOKOww4F+eWpRUSb3umQmJeek0q0ej+HzGK3/KLkVBdSnDUKRsFIBY55mbmpzhnAbDYwuaU8MbPEL78k1Tm/NK+ECPXFqYWGRBu+Z7NDHsxs4nQ5AM03Itr8vUjmGxFtvjHxofNhP9x8onR9sAeab0KW+SZEm29KlvmmxJk/miNHwSgYBaNgZAAA"
+      ]
+    },
+    {
+      "Name": "Laser Plus (Perm)",
+      "Category": "Hazards",
+      "Note": "Hurts on touch. Always the same look.",
+      "Records": [
+        "+9PJyJDKwMCQnmlgYGbAAAd7hBkYGBFcBlYgZkbiL/j3/z+MVmBiQCgG0iA+K5SbgoRRABMan5ERXQXD//8QO8CABSzAwOCSmJuYnuqfF5JfmpzBQH+QArafSMUdhx0K8stTi4g2vdMhMS89J5Vo9X4OmcVu+UXJqS6kOGsUjIJRMApGwSgYBaNgFIyCUUAfAAA="
+      ]
+    },
+    {
+      "Name": "Laser Minus",
+      "Category": "Hazards",
+      "Note": "Hurts on touch. Switches between two looks every 2 notes (AnimeChange).",
+      "Records": [
+        "K+tgZEhlYGBIzzQwMDNggINbwgwMjAguAysQMyPxF/z7/x9GKzAxIBQDaRCfFcpNQcIMUUgGMDGgAkZGBnTw/z/EDjBgAQswMLgk5iamp/rnheSXJmcw0B+kgO0nUnHHYYeC/PLUIqJN73RIzEvPSSVavZ9DZrFbflFyqgspzhoFo2CkAse8zNxU5wxgNhuY3FKemFnil1+S6pxfmldChPri1EJDog2/tdkhD2Y2cbocgOYbEW3+bSTzjYg235j40PmwH24+Ubo+2APNNyHLfBOizTcly3xT4swfzZGjYBSMglEwMgAA"
+      ]
+    },
+    {
+      "Name": "Laser Minus (Perm)",
+      "Category": "Hazards",
+      "Note": "Hurts on touch. Always the same look.",
+      "Records": [
+        "+9TJyJDKwMCQnmlgYGbAAAe3hBkYGBFcBlYgZkbiL/j3/z+MVmBiQCgG0iA+K5SbgoQZopAMYGJABYyMDOjg/3+IHWDAAhZgYHBJzE1MT/XPC8kvTc5goD9IAdtPpOKOww4F+eWpRUSb3umQmJeek0q0ej+HzGK3/KLkVBdSnDUKRsEoGAWjYBSMglEwCkbBKKAPAAA="
+      ]
+    },
+    {
+      "Name": "Crystal Jumpscare Large",
+      "Category": "Hazards",
+      "Note": "Get too close and it pops out of the blood pool!",
+      "Records": [
+        "7c2LCYAwDEXRl2j3cISAKyniKA4hOKmx1k9rNxDegRBuCVQXwQhgms16w2sVQHIixGmK3nb3Z3eKfBz32eHOoZgPrVqkvoD79UfSpgcQERERERH9xgE=",
+        "4+lkZEhlAIJMYwMLAwaGvexS/3/VM4ABEwMCsAIxIxA3/P//f8Kv//8f/Pv/HyQOohuAkgJQxSAaxIeBFCSMApjQ+IyM6CoYgFb9h3NYgPg9kOuemZubmZztm5idWuSfF5Jfmpzh6cJAP5AOsZ8oOxMm/nAoyC8m2n0g9blAjznnl+aVEKXjg31Kak5ipV9+SWoxwygYBaNgFIyCUTAKRsEoGAWjYJABAA==",
+        "E+tkZEhlYGBIzzQwMDZggIN5jAwMjAguAysQMyPxF/z7/x9GKzAxIBQDaRCfDcpNQcIogAldgBFdgOH/f4gdYMACFmBgcEnMTUxP9c8LyS9NzmCgP0gB20+k4o7DDgX55alFRJve6ZCYl56TSrR6P4fMYrf8ouRUF1KcNQpGwSgYBaNgFIyCUTAKRsEooA8AAA=="
+      ]
+    },
+    {
+      "Name": "Crystal Jumpscare Medium",
+      "Category": "Hazards",
+      "Note": "Get too close and it pops out of the blood pool!",
+      "Records": [
+        "7c3tCYAwDEXRl2r3cISAKyniJv53gU7jWMZaP1q7gfAOhHBLoNsiGAFMs2qveK0CSE74OE3RYTd7dueQj+M+2985FPPhqhaR+sTs+iNp0wOIiIiIiIh+4wA=",
+        "u9DByJDKwMCQnmlgYGzAAAdTGBkYGBFcBlYgZkbiL/j3/z+MVmBiQCgG0iA+G5SbgoRRABO6ACO6AMP//xA7wIAFLMDA4JKYm5ie6p8Xkl+anMFAf5ACtp9IxR2HHQryy1OLiDa90yExLz0nlWj1fg6ZxW75RcmpLqQ4axSMglEwCkbBKBgFo2AUjIJRQB8AAA==",
+        "u9XByJDKAASZxgYWBgwMe9ml/v+qZwADJgYEYAViRiBu+P///4Rf//8fANIgcRDdAJQ0YISoA9EgPgykIGEUwITGZ2REV8HwH2oHGLAA8Xsg1z0zNzczOds3MTu1yD8vJL80OcPThYF+IB1iP3F29v5wKMgvJt59QPW5QI8555fmlRCl4YN9SmpOYqVffklqMcMoGAWjYBSMglEwCkbBKBgFo2CQAQA="
+      ]
+    },
+    {
+      "Name": "Crystal Jumpscare Small",
+      "Category": "Hazards",
+      "Note": "Get too close and it pops out of the blood pool!",
+      "Records": [
+        "7c2LCYAwDATQS7V7OEJAR1LEUdzCSY2xflq7gXAPQrgjkGEVTADmRbVXvLyG5Ijo0xR5282e3QXkY99njncci/kIVRapL2B2/UjaVICIiIiIiOg3Dg==",
+        "U+hkZEhlAIJMYwMLAwaGvexS/3/VM4ABEwMCsAIxIxA3/P//f8Kv//+RpBgagJICjBA2iAbxYSAFCaMAJjQ+IyO6CgagVQh7WID4PZDrnpmbm5mc7ZuYnVrknxeSX5qc4enCQD+QDrGfKDsXTPrhUJBfTLT7QOpzgR5zzi/NKyFKxwf7lNScxEq//JLUYoZRMApGwSgYBaNgFIyCUTAKRsEgAwA=",
+        "0+pkZEhlYGBIzzQwMDZggIMuRgYGRgSXgRWImZH4C/79/w+jFZgYEIqBNIjPBuWmIGEUwIQuwIguwPD/P8QOMGABCzAwuCTmJqan+ueF5JcmZzDQH6SA7SdSccdhh4L88tQiok3vdEjMS89JJVq9n0NmsVt+UXKqCynOGgWjYBSMglEwCkbBKBgFo2AU0AcAAA=="
       ]
     },
     {
@@ -212,7 +338,7 @@
         "i5NnYDBgZGBIzzQyNDJgYNjLLvX/Vz0DAxcDAwNQGA5YgZiZgXSQgoQxwAskExkZMaT/AwGcwwIWYGBwS8zJycxLD05OTEvLz0lhoDcoy0zyyy9JLSZSuUNJalEuKRpGwSgYBaNgFIyCUTAKRsEoGAXDBwAA"
       ]
     },
-		{
+    {
       "Name": "Falling floor - Metal frame",
       "Category": "Platforms",
       "Note": "vibNotes = shake time, termNotes.",
@@ -474,6 +600,14 @@
       "Note": "Plain area with no script.",
       "Records": [
         "7cyxCYBAEETR2UUxsAOrOLElE6uwMhsyNzE5jwv0DrEA4T+YYJdh9l46TNIyhilIWzfEc1XmerQppg9WlL0uzkUqXhTyxns9JvfR5IcAAAAA4Dcu"
+      ]
+    },
+    {
+      "Name": "Mad Rat",
+      "Category": "Areas",
+      "Note": "Never spawns in game: use it to judge how big the player is next to platforms and obstacles.",
+      "Records": [
+        "7cqxCYAwAETRn0JsrZ0iQ+kcsXYnF7MwCYJExMZS+A+uOO6GNTADsSLC1o95T5wCTcc313+65VUbwnPKVWsLHAlJkiRJ+o0C"
       ]
     }
   ],
