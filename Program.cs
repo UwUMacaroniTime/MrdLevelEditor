@@ -56,15 +56,20 @@ static class Program
             }
             return;
         }
+        if (args.Length == 3 && args[0] == "--pickertest")
+        {
+            LeakTest.RunPicker(assets, args[1], int.Parse(args[2]));
+            return;
+        }
         if (args.Length == 4 && args[0] == "--picker-shot")
         {
             // open the anime picker on ANIME/SEQ, wait for thumbnails, capture it, exit
             using var sc = new SpriteCache(assets);
             EditorContext.Assets = assets; EditorContext.Sprites = sc;
-            var dlg = new AnimePicker(assets, sc, args[1], int.Parse(args[2]));
+            var dlg = new AnimePicker(assets, args[1], int.Parse(args[2]));
             dlg.Shown += async (_, _) =>
             {
-                for (int i = 0; i < 240 && (sc.Pending > 0 || !dlg.PreviewReady || i < 12); i++) await Task.Delay(250);
+                for (int i = 0; i < 240 && (dlg.ThumbsPending || !dlg.PreviewReady || i < 12); i++) await Task.Delay(250);
                 await Task.Delay(600);
                 using var bmp = new System.Drawing.Bitmap(dlg.Width, dlg.Height);
                 dlg.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, dlg.Width, dlg.Height));
@@ -106,7 +111,7 @@ static class Program
                 using var bmp = new System.Drawing.Bitmap(form.Width, form.Height);
                 form.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, form.Width, form.Height));
                 bmp.Save(args[2]);
-                File.WriteAllText(args[2] + ".txt", $"sprite pass {form.LastSpriteMs:0.0} ms");
+                File.WriteAllText(args[2] + ".txt", $"sprite pass {form.LastSpriteMs:0.0} ms, {form.ViewText}, sprites {form.SpriteBytes / 1048576.0:0.0} MB");
                 form.ForceClose();
             };
             Application.Run(form);

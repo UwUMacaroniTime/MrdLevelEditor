@@ -63,6 +63,8 @@ public sealed class Anime
 
     public string Name { get; }
     public Fad Archive { get; }
+    /// <summary>Rough managed size, for the cache budget.</summary>
+    public long Bytes => b.Length + Keys.Count * 240L + Nodes.Count * 32L;
     public Dictionary<int, Seq> Seqs { get; } = new();
     public List<uint> TextureIds { get; } = new();
     public List<Node> Nodes { get; } = new();
@@ -172,6 +174,9 @@ public sealed class SpriteImage
     public Surface Surface = null!;
     public float OriginX, OriginY;          // in sprite units, not pixels
     public float Resolution = 1;            // surface pixels per sprite unit (< 1 for very large sequences)
+    public float FullResolution = 1;        // what Resolution would be without a size cap below AssetLibrary.MaxRender
+    /// <summary>A rendering at full resolution would have more detail than this one.</summary>
+    public bool Reduced => Resolution < FullResolution * 0.99f;
     public float Width => Surface.Width / Resolution;
     public float Height => Surface.Height / Resolution;
 
@@ -188,10 +193,15 @@ public sealed class AssetLibrary
     readonly PsFs ps;
     readonly Dictionary<string, Fad> fads = new();
     readonly Dictionary<string, (Fad F, Fad.Entry E)> animeIndex = new();
-    readonly Dictionary<string, Anime?> animes = new();
+    // Parsed animes, most recently used last, kept to a byte budget (all of them together are several hundred MB).
+    const long AnimeBudget = 48L << 20;
+    readonly Dictionary<string, (Anime? A, LinkedListNode<string> Node)> animes = new();
+    readonly LinkedList<string> animeLru = new();
+    long animeBytes;
     // Decoded textures, most recently used last. Only needed while rendering sequences, so kept to a byte budget.
-    const long TextureBudget = 256L << 20;
+    const long TextureBudget = 160L << 20;
     readonly Dictionary<uint, (Surface? S, LinkedListNode<uint> Node)> textures = new();
+    readonly Dictionary<uint, long> textureUsed = new();      // Environment.TickCount64 of the last use
     readonly LinkedList<uint> textureLru = new();
     long textureBytes;
     readonly object gate = new();
@@ -213,13 +223,26 @@ public sealed class AssetLibrary
     {
         lock (gate)
         {
-            if (animes.TryGetValue(name, out var a)) return a;
-            a = null;
+            if (animes.TryGetValue(name, out var hit))
+            {
+                animeLru.Remove(hit.Node); animeLru.AddLast(hit.Node);
+                return hit.A;
+            }
+            Anime? a = null;
             if (animeIndex.TryGetValue(name, out var fe))
             {
                 try { a = new Anime(fe.F.Blob(fe.E), name, fe.F); } catch { a = null; }
             }
-            animes[name] = a;
+            animes[name] = (a, animeLru.AddLast(name));
+            animeBytes += a?.Bytes ?? 0;
+            // whoever is drawing an evicted anime still holds it; it is only parsed again when asked for later
+            while (animeBytes > AnimeBudget && animeLru.Count > 1)
+            {
+                var victim = animeLru.First!.Value;
+                animeLru.RemoveFirst();
+                animes.Remove(victim, out var v);
+                animeBytes -= v.A?.Bytes ?? 0;
+            }
             return a;
         }
     }
@@ -322,6 +345,7 @@ public sealed class AssetLibrary
             if (textures.TryGetValue(gid, out var t))
             {
                 textureLru.Remove(t.Node); textureLru.AddLast(t.Node);
+                textureUsed[gid] = Environment.TickCount64;
                 return t.S;
             }
         Surface? surf = null;
@@ -348,16 +372,31 @@ public sealed class AssetLibrary
         {
             if (textures.TryGetValue(gid, out var raced)) return raced.S;
             textures[gid] = (surf, textureLru.AddLast(gid));
+            textureUsed[gid] = Environment.TickCount64;
             textureBytes += surf?.Bytes ?? 0;
-            while (textureBytes > TextureBudget && textureLru.Count > 1)
-            {
-                uint victim = textureLru.First!.Value;
-                textureLru.RemoveFirst();
-                textures.Remove(victim, out var v);
-                textureBytes -= v.S?.Bytes ?? 0;
-            }
+            while (textureBytes > TextureBudget && textureLru.Count > 1) DropOldestTexture();
         }
         return surf;
+    }
+
+    void DropOldestTexture()
+    {
+        uint victim = textureLru.First!.Value;
+        textureLru.RemoveFirst();
+        textures.Remove(victim, out var v);
+        textureUsed.Remove(victim);
+        textureBytes -= v.S?.Bytes ?? 0;
+    }
+
+    /// <summary>
+    /// Forget decoded textures nobody has drawn with for a while. They are only needed while rendering
+    /// (sprites, the anime preview), and come back quickly from the WebP cache.
+    /// </summary>
+    public void TrimTextures(TimeSpan unused)
+    {
+        long cutoff = Environment.TickCount64 - (long)unused.TotalMilliseconds;
+        lock (gate)
+            while (textureLru.First is { } n && textureUsed.GetValueOrDefault(n.Value) < cutoff) DropOldestTexture();
     }
 
     static readonly Vector4[] White = { Vector4.One, Vector4.One, Vector4.One, Vector4.One };
@@ -504,37 +543,42 @@ public sealed class AssetLibrary
     /// <summary>Compose sprites into a premultiplied BGRA buffer. False if nothing could be drawn.</summary>
     public unsafe bool Draw(IEnumerable<DrawItem> items, Matrix3x2 view, byte[] buf, int W, int H)
     {
+        fixed (byte* dst = buf) return Draw(items, view, dst, W, H, W * 4);
+    }
+
+    /// <summary>Compose sprites straight into locked pixels (e.g. a bitmap's), rows <paramref name="stride"/> bytes apart.</summary>
+    public unsafe bool Draw(IEnumerable<DrawItem> items, Matrix3x2 view, byte* dst, int W, int H, int stride)
+    {
         bool any = false;
-        fixed (byte* dst = buf)
-            foreach (var i in items)
+        foreach (var i in items)
+        {
+            var tex = GetTexture(i.Archive, i.Texture);
+            if (tex == null) continue;
+            any = true;
+            float w = i.Src.Width, h = i.Src.Height;
+            var flip = Matrix3x2.CreateScale(i.FlipX ? -1 : 1, i.FlipY ? -1 : 1) * Matrix3x2.CreateTranslation(i.FlipX ? w : 0, i.FlipY ? h : 0);
+            var m = i.M * view;
+            if (i.MeshPoints == null)
             {
-                var tex = GetTexture(i.Archive, i.Texture);
-                if (tex == null) continue;
-                any = true;
-                float w = i.Src.Width, h = i.Src.Height;
-                var flip = Matrix3x2.CreateScale(i.FlipX ? -1 : 1, i.FlipY ? -1 : 1) * Matrix3x2.CreateTranslation(i.FlipX ? w : 0, i.FlipY ? h : 0);
-                var m = i.M * view;
-                if (i.MeshPoints == null)
-                {
-                    int f = (i.FlipX ? 1 : 0) | (i.FlipY ? 2 : 0);      // the colours stay with the corners, only the picture flips
-                    var c = f == 0 ? i.Colors : new[] { i.Colors[f], i.Colors[1 ^ f], i.Colors[2 ^ f], i.Colors[3 ^ f] };
-                    Raster.Draw(dst, W, H, W * 4, tex, i.Src, flip * m, i.Repeat, c, i.Blend, 0, H);
-                    continue;
-                }
-                int g = (i.Cols + 1) * (i.Rows + 1);
-                for (int y = 0; y < i.Rows; y++)
-                    for (int x = 0; x < i.Cols; x++)
-                    {
-                        int tl = y * (i.Cols + 1) + x, mid = g + y * i.Cols + x;
-                        int[] ring = { tl, tl + 1, tl + i.Cols + 2, tl + i.Cols + 1 };
-                        for (int e = 0; e < 4; e++)
-                            DrawTriangle(dst, W, H, tex, i, flip, m, ring[e], ring[(e + 1) % 4], mid);
-                    }
+                int f = (i.FlipX ? 1 : 0) | (i.FlipY ? 2 : 0);      // the colours stay with the corners, only the picture flips
+                var c = f == 0 ? i.Colors : new[] { i.Colors[f], i.Colors[1 ^ f], i.Colors[2 ^ f], i.Colors[3 ^ f] };
+                Raster.Draw(dst, W, H, stride, tex, i.Src, flip * m, i.Repeat, c, i.Blend, 0, H);
+                continue;
             }
+            int g = (i.Cols + 1) * (i.Rows + 1);
+            for (int y = 0; y < i.Rows; y++)
+                for (int x = 0; x < i.Cols; x++)
+                {
+                    int tl = y * (i.Cols + 1) + x, mid = g + y * i.Cols + x;
+                    int[] ring = { tl, tl + 1, tl + i.Cols + 2, tl + i.Cols + 1 };
+                    for (int e = 0; e < 4; e++)
+                        DrawTriangle(dst, W, H, stride, tex, i, flip, m, ring[e], ring[(e + 1) % 4], mid);
+                }
+        }
         return any;
     }
 
-    static unsafe void DrawTriangle(byte* dst, int W, int H, Surface tex, DrawItem it, Matrix3x2 flip, Matrix3x2 m, int a, int b, int c)
+    static unsafe void DrawTriangle(byte* dst, int W, int H, int stride, Surface tex, DrawItem it, Matrix3x2 flip, Matrix3x2 m, int a, int b, int c)
     {
         var size = new Vector2(it.Src.Width, it.Src.Height);
         // texture-local position of each point, and where it lands
@@ -556,11 +600,12 @@ public sealed class AssetLibrary
                 corners[k] = ca + (cb - ca) * q.X + (cc - ca) * q.Y;
             }
         }
-        Raster.Draw(dst, W, H, W * 4, tex, it.Src, inv * d, it.Repeat, corners, it.Blend, 0, H, t);
+        Raster.Draw(dst, W, H, stride, tex, it.Src, inv * d, it.Repeat, corners, it.Blend, 0, H, t);
     }
 
     /// <summary>Still picture of a sequence. Falls back to seq 0 / any drawable seq if the requested one draws nothing.</summary>
-    public SpriteImage? Render(string animeName, int seq)
+    /// <param name="maxSize">longest side in pixels; larger sequences are rendered at reduced resolution</param>
+    public SpriteImage? Render(string animeName, int seq, float maxSize = MaxRender)
     {
         var a = GetAnime(animeName);
         if (a == null) return null;
@@ -571,23 +616,45 @@ public sealed class AssetLibrary
             if (!a.Seqs.TryGetValue(s, out var q)) continue;
             // where the loop starts (an intro may hide or squash things), else the first frame, unless that is blank
             foreach (var f in new[] { q.Loop?.Start ?? 0f, 0f, q.Length / 2f, q.Length }.Distinct())
-                if (RenderFrame(a, s, f) is { } r) return r;
+                if (RenderFrame(a, s, f, maxSize) is { } r) return r;
         }
         return null;
     }
 
-    const float MaxRender = 4096;
+    public const float MaxRender = 4096;
 
-    SpriteImage? RenderFrame(Anime a, int seq, float frame)
+    SpriteImage? RenderFrame(Anime a, int seq, float frame, float maxSize)
     {
         var list = Evaluate(a, seq, frame).Where(i => (i.MeshColors ?? i.Colors).Any(c => c.W > 0)).ToList();
         if (!Bounds(list, out var min, out var max)) return null;
         // Some backdrops span 16384 units: render those at reduced resolution instead of cropping them.
-        float res = Math.Min(1f, MaxRender / Math.Max(max.X - min.X, max.Y - min.Y));
+        float extent = Math.Max(max.X - min.X, max.Y - min.Y);
+        // Nor finer than the textures themselves: a backdrop stretched from a small texture gains nothing from more pixels.
+        float full = Math.Min(Math.Min(1f, MaxRender / extent), Math.Max(TexelsPerUnit(list), 1f / 16));
+        float res = Math.Min(full, maxSize / extent);
         int W = Math.Max(1, (int)Math.Ceiling((max.X - min.X) * res)), H = Math.Max(1, (int)Math.Ceiling((max.Y - min.Y) * res));
         var buf = new byte[W * H * 4];
         if (!Draw(list, Matrix3x2.CreateTranslation(-min) * Matrix3x2.CreateScale(res), buf, W, H)) return null;
-        return new SpriteImage { Surface = new Surface(W, H, buf), OriginX = -min.X, OriginY = -min.Y, Resolution = res };
+        return new SpriteImage { Surface = new Surface(W, H, buf), OriginX = -min.X, OriginY = -min.Y, Resolution = res, FullResolution = full };
+    }
+
+    /// <summary>Most texture pixels any of the sprites puts into one anime unit (along its less stretched axis).</summary>
+    float TexelsPerUnit(List<DrawItem> items)
+    {
+        float best = 0;
+        foreach (var i in items)
+        {
+            var tex = GetTexture(i.Archive, i.Texture);
+            if (tex == null) continue;
+            var (lgw, _) = tex.LogicalSize ?? (tex.Width, tex.Height);
+            float k = (float)tex.Width / lgw;       // texels per source-rectangle unit
+            float sx = MathF.Sqrt(i.M.M11 * i.M.M11 + i.M.M12 * i.M.M12), sy = MathF.Sqrt(i.M.M21 * i.M.M21 + i.M.M22 * i.M.M22);
+            float s = Math.Min(sx, sy);
+            if (i.MeshPoints != null) s *= 0.5f;    // a mesh can squeeze parts of its picture: allow for it
+            if (s > 1e-4f && float.IsFinite(s)) best = Math.Max(best, k / s);
+            else return 1;
+        }
+        return best > 0 ? best : 1;
     }
 
     /// <summary>Particle effects the sequence spawns (they are not drawn).</summary>
@@ -615,14 +682,13 @@ public sealed class AssetLibrary
     {
         lock (gate) if (descriptions.TryGetValue(anime, out var d)) return d;
         string desc = "";
-        var a = GetAnime(anime);
-        if (a != null)
-            foreach (var gid in a.TextureIds)
+        if (animeIndex.TryGetValue(anime, out var fe))
+            foreach (var gid in TextureIdsOf(fe.F, fe.E))
             {
-                var (tex, _) = Resolve(a.Archive, gid);
+                var (tex, _) = Resolve(fe.F, gid);
                 if (tex >= 0)
                 {
-                    var n = a.Archive.Textures[tex].Name;
+                    var n = fe.F.Textures[tex].Name;
                     n = n.Contains('.') ? n[..n.LastIndexOf('.')] : n;
                     int us = n.LastIndexOf('_');
                     desc = us > 0 ? n[..us] : n;
@@ -631,6 +697,21 @@ public sealed class AssetLibrary
             }
         lock (gate) descriptions[anime] = desc;
         return desc;
+    }
+
+    /// <summary>An anime's texture-ID list (see <see cref="Anime"/>), read without loading the whole anime: the picker describes all of them.</summary>
+    static List<uint> TextureIdsOf(Fad f, Fad.Entry e)
+    {
+        var ids = new List<uint>();
+        if (e.Size < 0x64) return ids;
+        var h = f.Read(e.Offset, 0x64);
+        int ntex = BitConverter.ToUInt16(h, 0x34), at = BitConverter.ToInt32(h, 0x60);
+        if (at <= 0 || ntex <= 0) return ids;
+        ntex = Math.Min(ntex, (e.Size - at) / 4);
+        if (ntex <= 0) return ids;
+        var b = f.Read(e.Offset + at, ntex * 4);
+        for (int k = 0; k < ntex; k++) ids.Add(BitConverter.ToUInt32(b, k * 4));
+        return ids;
     }
 
     public IEnumerable<int> SeqIds(string anime) => GetAnime(anime)?.Seqs.Keys.OrderBy(k => k) ?? Enumerable.Empty<int>();

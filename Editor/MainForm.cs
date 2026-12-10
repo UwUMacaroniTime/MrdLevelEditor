@@ -337,6 +337,8 @@ public sealed class MainForm : Form
     // ---- used by the headless leak test
     public StageFile? CurrentStage => stage;
     public long SpriteBytes => sprites.Bytes;
+    internal SpriteCache Sprites => sprites;
+    internal string ViewText => FormattableString.Invariant($"view {map.ViewCenterWorld.X:0} {map.ViewCenterWorld.Y:0} {map.Zoom:0.###}");
     public void LeakTestInteract()
     {
         if (stage == null) return;
@@ -740,7 +742,7 @@ public sealed class MainForm : Form
     {
         if (stage == null || map.Selection.Count == 0) return;
         var first = map.Selection.First();
-        using var dlg = new AnimePicker(assets, sprites, first.AnimeName, first.Seq);
+        using var dlg = new AnimePicker(assets, first.AnimeName, first.Seq);
         if (dlg.ShowDialog(this) != DialogResult.OK || dlg.SelectedAnime == null) return;
         var targets = map.Selection.Where(r => !map.IsLocked(r)).ToList();
         if (targets.Count == 0) { Say("The selection is on a locked layer"); return; }
@@ -760,7 +762,7 @@ public sealed class MainForm : Form
         if (stage == null) return;
         string? lastAnime = map.Selection.FirstOrDefault(r => r.AnimeName.Length > 0)?.AnimeName;
         int lastSeq = map.Selection.FirstOrDefault(r => r.AnimeName.Length > 0)?.Seq ?? 0;
-        using var dlg = new AnimePicker(assets, sprites, lastAnime, lastSeq);
+        using var dlg = new AnimePicker(assets, lastAnime, lastSeq);
         if (dlg.ShowDialog(this) != DialogResult.OK || dlg.SelectedAnime == null) return;
         var c = map.ViewCenterWorld;
         var r = StageRecord.NewBlank(stage.NextFreeId(), stage.StageNumber);

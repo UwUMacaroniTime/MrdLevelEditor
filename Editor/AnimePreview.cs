@@ -33,7 +33,7 @@ public sealed class AnimePreview : UserControl
     readonly System.Windows.Forms.Timer timer = new() { Interval = 15 };
     readonly Stopwatch clock = new();
     Clip? clip;
-    Bitmap? frame;
+    Bitmap? frame, spare;       // on screen, and the one the next frame is drawn into (swapped, not reallocated while the size holds)
     Vector2 origin;
     bool rendering, dirty, playing = true, settingBar;
     float raw;
@@ -62,7 +62,7 @@ public sealed class AnimePreview : UserControl
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { timer.Dispose(); frame?.Dispose(); frame = null; clip = null; }
+        if (disposing) { timer.Dispose(); frame?.Dispose(); frame = null; spare?.Dispose(); spare = null; clip = null; }
         base.Dispose(disposing);
     }
 
@@ -72,7 +72,7 @@ public sealed class AnimePreview : UserControl
     public void Show(string? anime, int seq)
     {
         var a = anime == null ? null : assets.GetAnime(anime);
-        frame?.Dispose(); frame = null;
+        if (frame != null) { spare?.Dispose(); spare = frame; frame = null; }
         clip = a != null && a.Seqs.TryGetValue(seq, out var info) ? new Clip { Anime = a, Seq = seq, Info = info } : null;
         gif.Enabled = clip != null;
         raw = 0; clock.Restart(); dirty = true;
@@ -116,14 +116,16 @@ public sealed class AnimePreview : UserControl
         if (rendering || !dirty || canvas.Width < 8 || canvas.Height < 8) return;
         dirty = false; rendering = true;
         float at = raw; int w = canvas.Width, h = canvas.Height;
-        Task.Run(() => Compose(c, at, w, h)).ContinueWith(t =>
+        var target = spare; spare = null;
+        Task.Run(() => Compose(c, at, w, h, target)).ContinueWith(t =>
         {
             void Done()
             {
                 rendering = false;
                 var bmp = t.Status == TaskStatus.RanToCompletion ? t.Result.Image : null;
-                if (IsDisposed || clip != c) { bmp?.Dispose(); return; }
-                frame?.Dispose(); frame = bmp;
+                if (IsDisposed) { bmp?.Dispose(); return; }
+                if (clip != c) { if (bmp != null) { spare?.Dispose(); spare = bmp; } return; }
+                if (bmp != null) { spare?.Dispose(); spare = frame; frame = bmp; }
                 if (bmp != null) origin = t.Result.Origin;
                 else if (t.IsFaulted) c.Empty = true;
                 canvas.Invalidate();
@@ -147,19 +149,26 @@ public sealed class AnimePreview : UserControl
         if (status.Text != s) status.Text = s;
     }
 
-    (Bitmap? Image, Vector2 Origin) Compose(Clip c, float at, int w, int h)
+    /// <param name="reuse">a bitmap to draw into if it is the right size (it is taken over either way)</param>
+    unsafe (Bitmap? Image, Vector2 Origin) Compose(Clip c, float at, int w, int h, Bitmap? reuse)
     {
         if (!c.Measured) Measure(c);
-        if (c.Empty) return (null, default);
+        if (c.Empty) { reuse?.Dispose(); return (null, default); }
         var size = c.Max - c.Min;
         float k = Math.Min(2f, Math.Min((w - 12) / size.X, (h - 12) / size.Y));
         var centre = new Vector2(w, h) / 2 - (c.Min + c.Max) / 2 * k;
-        var buf = new byte[w * h * 4];
-        MemoryMarshal.Cast<byte, int>(buf).Fill(SpriteImage.PreviewBack.ToArgb());     // drawn on an opaque background, so every blend mode is right
-        assets.Draw(assets.Evaluate(c.Anime, c.Seq, at), Matrix3x2.CreateScale(k) * Matrix3x2.CreateTranslation(centre), buf, w, h);
-        var bmp = new Bitmap(w, h, PixelFormat.Format32bppRgb);
-        var d = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
-        for (int y = 0; y < h; y++) Marshal.Copy(buf, y * w * 4, d.Scan0 + y * d.Stride, w * 4);
+        if (reuse != null && (reuse.Width != w || reuse.Height != h)) { reuse.Dispose(); reuse = null; }
+        var bmp = reuse ?? new Bitmap(w, h, PixelFormat.Format32bppRgb);
+        // straight into the bitmap's own pixels: no per-frame buffer
+        var d = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadWrite, PixelFormat.Format32bppRgb);
+        try
+        {
+            int back = SpriteImage.PreviewBack.ToArgb();
+            for (int y = 0; y < h; y++)     // drawn on an opaque background, so every blend mode is right
+                new Span<int>((byte*)d.Scan0 + (long)y * d.Stride, w).Fill(back);
+            assets.Draw(assets.Evaluate(c.Anime, c.Seq, at), Matrix3x2.CreateScale(k) * Matrix3x2.CreateTranslation(centre), (byte*)d.Scan0, w, h, d.Stride);
+        }
+        catch { bmp.UnlockBits(d); bmp.Dispose(); throw; }
         bmp.UnlockBits(d);
         return (bmp, centre);
     }
@@ -208,7 +217,7 @@ public sealed class AnimePreview : UserControl
         float span = c.Info.Length > 0 ? c.Info.Length : Fps;
         for (int i = 0; i < count; i++)
         {
-            var (img, _) = p.Compose(c, span * i / count, cell, cell);
+            var (img, _) = p.Compose(c, span * i / count, cell, cell, null);
             if (img != null) { g.DrawImageUnscaled(img, i * cell, 0); img.Dispose(); }
         }
         return sheet;

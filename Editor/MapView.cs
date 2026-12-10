@@ -658,6 +658,18 @@ public sealed class MapView : Control
         return Sprites.TryGet(r.AnimeName, r.Seq, out var img) ? img : null;
     }
 
+    /// <summary>
+    /// The full-resolution picture instead, once it is ready, if the base one would be shown magnified.
+    /// <paramref name="m"/> maps sprite units to the screen; both pictures put their origin at the same point.
+    /// </summary>
+    SpriteImage DetailOf(StageRecord r, SpriteImage si, Matrix3x2 m)
+    {
+        if (!si.Reduced || Sprites == null) return si;
+        float screenPerUnit = MathF.Max(MathF.Sqrt(m.M11 * m.M11 + m.M12 * m.M12), MathF.Sqrt(m.M21 * m.M21 + m.M22 * m.M22));
+        if (screenPerUnit / si.Resolution <= 1.25f) return si;      // a base pixel covers at most ~1 screen pixel
+        return Sprites.TryGetDetail(r.AnimeName, r.Seq, out var d) && d != null ? d : si;
+    }
+
     /// <summary>Sprite pixel space -> screen.</summary>
     Matrix3x2 SpriteMatrix(StageRecord r, SpriteImage si) =>
         Matrix3x2.CreateTranslation(-si.OriginX, -si.OriginY) * ObjMatrix(r);
@@ -822,6 +834,7 @@ public sealed class MapView : Control
                 x0 = Math.Min(x0, p.X); x1 = Math.Max(x1, p.X); y0 = Math.Min(y0, p.Y); y1 = Math.Max(y1, p.Y);
             }
             if (x1 < 0 || y1 < 0 || x0 > fw || y0 > fh) continue;
+            si = DetailOf(r, si, m);
             bool white = r.ColorR == 255 && r.ColorG == 255 && r.ColorB == 255 && r.ColorA == 255;
             bool dim = !InsideEntered(r);
             var tint = white && !dim ? NoTint : new[] { new Vector4(r.ColorR, r.ColorG, r.ColorB, r.ColorA * (dim ? .3f : 1)) / 255f };

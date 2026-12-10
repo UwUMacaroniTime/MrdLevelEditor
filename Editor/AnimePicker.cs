@@ -10,7 +10,8 @@ public sealed class AnimePicker : Form
 {
     const int Thumb = 112;
     readonly AssetLibrary assets;
-    readonly SpriteCache sprites;
+    // Thumbnails are rendered small into a cache of the picker's own, so browsing does not fill the map's sprite cache.
+    readonly SpriteCache thumbs;
     readonly TextBox search = new() { Dock = DockStyle.Top, PlaceholderText = "search anime / texture name..." };
     readonly TreeView tree = new() { Dock = DockStyle.Fill, HideSelection = false };
     readonly ListView grid = new() { Dock = DockStyle.Fill, View = View.LargeIcon, MultiSelect = false, HideSelection = false };
@@ -25,9 +26,10 @@ public sealed class AnimePicker : Form
     public string? SelectedAnime { get; private set; }
     public int SelectedSeq { get; private set; }
 
-    public AnimePicker(AssetLibrary assets, SpriteCache sprites, string? anime, int seq, bool lockAnime = false)
+    public AnimePicker(AssetLibrary assets, string? anime, int seq, bool lockAnime = false)
     {
-        this.assets = assets; this.sprites = sprites;
+        this.assets = assets;
+        thumbs = new SpriteCache(assets, Thumb * 2);
         preview = new AnimePreview(assets) { Dock = DockStyle.Fill };
         Text = "Choose anime / sequence";
         Width = 1150; Height = 760; StartPosition = FormStartPosition.CenterParent;
@@ -59,7 +61,7 @@ public sealed class AnimePicker : Form
         grid.DoubleClick += (_, _) => { if (SelectedAnime != null) { DialogResult = DialogResult.OK; Close(); } };
         poll.Tick += (_, _) => FillThumbs();
         poll.Start();
-        FormClosed += (_, _) => { poll.Dispose(); images.Dispose(); };
+        FormClosed += (_, _) => { poll.Dispose(); images.Dispose(); thumbs.Retain(new()); thumbs.Dispose(); };
 
         if (!string.IsNullOrEmpty(anime)) { SelectInTree(anime); ShowAnime(anime, seq); }
     }
@@ -103,6 +105,7 @@ public sealed class AnimePicker : Form
         currentAnime = anime;
         grid.BeginUpdate();
         grid.Items.Clear(); images.Images.Clear(); seqToItem.Clear(); pendingSeqs.Clear();
+        thumbs.Retain(new());       // the previous anime's thumbnails are in the image list already; stop rendering any still queued
         foreach (var s in assets.SeqIds(anime))
         {
             images.Images.Add(Placeholder());
@@ -126,9 +129,10 @@ public sealed class AnimePicker : Form
         if (currentAnime == null || pendingSeqs.Count == 0) return;
         foreach (var s in pendingSeqs.ToList())
         {
-            if (!sprites.TryGet(currentAnime, s, out var img)) continue;
+            if (!thumbs.TryGet(currentAnime, s, out var img)) continue;
             pendingSeqs.Remove(s);
             images.Images[seqToItem[s]] = img != null ? MakeThumb(img.Preview) : Placeholder("(none)");
+            img?.ReleasePreview();
             grid.Invalidate();
             if (SelectedSeq == s && SelectedAnime == currentAnime) ShowInfo(img);
         }
@@ -140,11 +144,14 @@ public sealed class AnimePicker : Form
         SelectedAnime = currentAnime;
         SelectedSeq = (int)grid.SelectedItems[0].Tag!;
         preview.Show(currentAnime, SelectedSeq);
-        ShowInfo(sprites.TryGet(currentAnime, SelectedSeq, out var img) ? img : null);
+        ShowInfo(thumbs.TryGet(currentAnime, SelectedSeq, out var img) ? img : null);
     }
 
     /// <summary>For the headless screenshot.</summary>
     public bool PreviewReady => preview.Ready;
+    /// <summary>For the headless memory test: what clicking the anime in the tree does.</summary>
+    internal void Browse(string anime) => SelectInTree(anime);
+    internal bool ThumbsPending => pendingSeqs.Count > 0;
 
     void ShowInfo(SpriteImage? img)
     {
@@ -183,8 +190,8 @@ public sealed class AnimePickerEditor : UITypeEditor
     {
         // The main window applies it to the whole selection; the grid refreshes itself afterwards.
         if (EditorContext.BrowseAnime is { } browse) { browse(); return value; }
-        if (context?.Instance is not RecordProxy p || EditorContext.Assets == null || EditorContext.Sprites == null) return value;
-        using var dlg = new AnimePicker(EditorContext.Assets, EditorContext.Sprites, p.Anime, p.Seq);
+        if (context?.Instance is not RecordProxy p || EditorContext.Assets == null) return value;
+        using var dlg = new AnimePicker(EditorContext.Assets, p.Anime, p.Seq);
         if (dlg.ShowDialog() != DialogResult.OK || dlg.SelectedAnime == null) return value;
         p.SetAnimeSeq(dlg.SelectedAnime, dlg.SelectedSeq);
         return context.PropertyDescriptor?.Name == nameof(RecordProxy.Seq) ? dlg.SelectedSeq : dlg.SelectedAnime;

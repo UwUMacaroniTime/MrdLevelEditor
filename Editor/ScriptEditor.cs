@@ -271,7 +271,7 @@ public sealed class ScriptEditor : UserControl
             case "degrees": if (AngleDialog.Choose(this, v, r, ScriptDefs.Current.Find(r.ScriptName(s))?.Gizmos.FirstOrDefault(g => g.Type == "rotation" && g.Angle == name)) is { } angle) Put(angle); break;
             case "seq":
                 if (EditorContext.Assets is not { } assets || EditorContext.Sprites is not { } sprites || SeqAnime(s, d) is not { Length: > 0 } anime) break;
-                using (var dlg = new AnimePicker(assets, sprites, anime, (int)v, lockAnime: true))
+                using (var dlg = new AnimePicker(assets, anime, (int)v, lockAnime: true))
                     if (dlg.ShowDialog(this) == DialogResult.OK && dlg.SelectedAnime != null) Put(dlg.SelectedSeq);
                 break;
         }
