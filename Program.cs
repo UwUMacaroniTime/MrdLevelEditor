@@ -15,6 +15,12 @@ static class Program
             Environment.ExitCode = SelfTest.Run(args[1], args[2]);
             return;
         }
+        if (args.Length >= 2 && args[0] == "--animetest")
+        {
+            if (!GamePaths.TryInit()) { Environment.ExitCode = 2; return; }
+            Environment.ExitCode = AnimeSelfTest.Run(args[1], args.Contains("--quick"));
+            return;
+        }
         if (!GamePaths.TryInit())
         {
             using var dlg = new FolderBrowserDialog { Description = "Select the game's root folder (the one containing game_data\\)" };
@@ -77,6 +83,70 @@ static class Program
                 dlg.Close();
             };
             Application.Run(dlg);
+            return;
+        }
+        if (args.Length >= 3 && args[0] == "--anime-editor-smoke")
+        {
+            // --anime-editor-smoke ANIME:SEQ...: run the editor's commands on each, report, exit (nothing is saved)
+            var ed = new AnimeEditorForm(new AnimeWorkspace(assets));
+            AnimeEditorForm.SmokeLog = args[1] + ".progress";
+            ed.Shown += (_, _) =>
+            {
+                var report = new System.Text.StringBuilder();
+                int failures = 0;
+                foreach (var a in args[2..])
+                {
+                    var p = a.Split(':');
+                    ed.OpenAnime(p[0], int.Parse(p[1]));
+                    File.AppendAllText(args[1] + ".progress", a + "\n");
+                    List<string> bad;
+                    try { bad = ed.Smoke(); } catch (Exception ex) { bad = new() { "EXCEPTION " + ex }; }
+                    failures += bad.Count;
+                    report.AppendLine($"{a}: {(bad.Count == 0 ? "OK" : string.Join("; ", bad))}");
+                }
+                report.AppendLine(failures == 0 ? "ALL OK" : $"{failures} FAILURE(S)");
+                File.WriteAllText(args[1], report.ToString());
+                Environment.ExitCode = failures == 0 ? 0 : 1;
+                ed.Close();
+            };
+            Application.Run(ed);
+            return;
+        }
+        if (args.Length >= 3 && args[0] == "--anime-editor-profile")
+        {
+            // --anime-editor-profile REPORT ANIME...: time the editor's operations, exit (nothing is saved)
+            var ed = new AnimeEditorForm(new AnimeWorkspace(assets));
+            ed.Shown += (_, _) =>
+            {
+                var lines = new List<string>();
+                foreach (var a in args[2..])
+                {
+                    lines.Add($"== {a}");
+                    try { lines.AddRange(ed.Profile(a)); } catch (Exception ex) { lines.Add("EXCEPTION " + ex); }
+                }
+                File.WriteAllLines(args[1], lines);
+                ed.Close();
+            };
+            Application.Run(ed);
+            return;
+        }
+        if (args.Length >= 4 && args[0] == "--anime-editor-shot")
+        {
+            // --anime-editor-shot OUT.png ANIME SEQ [FRAME] [LAYER] [TOOL]: open the anime editor there, capture it, exit (nothing is saved)
+            var ed = new AnimeEditorForm(new AnimeWorkspace(assets));
+            ed.Shown += async (_, _) =>
+            {
+                ed.OpenAnime(args[2], int.Parse(args[3]));
+                if (args.Length > 4) ed.SetTime(float.Parse(args[4], System.Globalization.CultureInfo.InvariantCulture));
+                if (args.Length > 5) ed.SelectFirstKeyOf(args[5]);
+                if (args.Length > 6) ed.SetToolForShot(Enum.Parse<AnimeTool>(args[6], true));
+                await Task.Delay(1500);
+                using var bmp = new System.Drawing.Bitmap(ed.Width, ed.Height);
+                ed.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, ed.Width, ed.Height));
+                bmp.Save(args[1]);
+                ed.Close();
+            };
+            Application.Run(ed);
             return;
         }
         var form = new MainForm(assets);

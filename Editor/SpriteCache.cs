@@ -23,6 +23,9 @@ public sealed class SpriteCache : IDisposable
     readonly HashSet<Key> queued = new();               // requested and not dropped since; the lock for all of the above
     long detailBytes;
     bool closed;
+    // Forget stamps: a render that started before its anime was forgotten is out of date when it finishes
+    long epoch, forgotAllAt;
+    readonly Dictionary<string, long> forgotAt = new();
     public event Action? SpriteReady;
 
     /// <param name="baseSize">longest side of a base picture in pixels (small for thumbnails)</param>
@@ -79,6 +82,18 @@ public sealed class SpriteCache : IDisposable
         }
     }
 
+    /// <summary>Render these animes again when next asked for (they were edited); null = all of them.</summary>
+    public void Forget(ICollection<string>? animes)
+    {
+        lock (queued)
+        {
+            epoch++;
+            if (animes == null) forgotAllAt = epoch;
+            else foreach (var a in animes) forgotAt[a] = epoch;
+            foreach (var key in done.Keys.Where(k => animes == null || animes.Contains(k.Anime)).ToList()) { Drop(key); queued.Remove(key); }
+        }
+    }
+
     void Drop(Key key)
     {
         if (!done.Remove(key, out var img)) return;
@@ -106,6 +121,7 @@ public sealed class SpriteCache : IDisposable
         while (true)
         {
             Key key;
+            long started;
             lock (queued)
             {
                 bool idle = false;
@@ -120,6 +136,7 @@ public sealed class SpriteCache : IDisposable
                     // skip requests dropped by Retain, and duplicates of one that has finished
                     if (!queued.Contains(key) || done.ContainsKey(key)) continue;
                 }
+                started = epoch;
             }
             if (key.Anime == null)
             {
@@ -131,7 +148,15 @@ public sealed class SpriteCache : IDisposable
             try { img = lib.Render(key.Anime, key.Seq, key.Detail ? AssetLibrary.MaxRender : baseSize); } catch { img = null; }
             lock (queued)
             {
-                if (!queued.Contains(key)) continue;
+                if (!queued.Contains(key)) { img?.ReleasePreview(); continue; }
+                if (forgotAllAt > started || forgotAt.GetValueOrDefault(key.Anime) > started)
+                {
+                    // the anime changed while this was drawn: ask again (the map will) rather than keep it
+                    img?.ReleasePreview();
+                    queued.Remove(key);
+                    SpriteReady?.Invoke();
+                    continue;
+                }
                 done[key] = img;
                 // counts as just drawn: it was wanted when asked for, and the map has not had a chance to draw it yet
                 if (key.Detail) { drawn[key] = Environment.TickCount64; detailBytes += img?.Surface.Bytes ?? 0; TrimDetail(); }

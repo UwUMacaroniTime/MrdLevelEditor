@@ -10,7 +10,30 @@ public static class GamePaths
 
     static string GameData => Path.Combine(Root, "game_data");
     static string RomData => Path.Combine(GameData, "romfs", "Data");
+    /// <summary>The game's own anime archive.</summary>
     public static string AnimeDat => AnimeDatIn(Root);
+    /// <summary>The anime archive the editor shows: the game's own, or one the anime editor saved (a mod's copy).</summary>
+    public static string ActiveAnimeDat
+    {
+        get
+        {
+            try
+            {
+                if (File.Exists(AnimeSettingsFile) && File.ReadAllText(AnimeSettingsFile).Trim() is { Length: > 0 } p && File.Exists(p)) return p;
+            }
+            catch (IOException) { }
+            return AnimeDat;
+        }
+        set
+        {
+            try
+            {
+                if (string.Equals(Path.GetFullPath(value), Path.GetFullPath(AnimeDat), StringComparison.OrdinalIgnoreCase)) File.Delete(AnimeSettingsFile);
+                else File.WriteAllText(AnimeSettingsFile, value);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+    }
     public static string MapDir => Path.Combine(RomData, "Map");
     public static string MapDatabase => Path.Combine(RomData, "Database", "Map.dat");
     public static string DemoDatabase => Path.Combine(RomData, "Database", "Demo.dat");
@@ -20,6 +43,7 @@ public static class GamePaths
     public static string Ykcmp => Path.Combine(Root, "modtools", "ykcmp.exe");
 
     static string SettingsFile => Path.Combine(AppContext.BaseDirectory, "gameroot.txt");
+    static string AnimeSettingsFile => Path.Combine(AppContext.BaseDirectory, "animearchive.txt");
 
     public static bool TryInit()
     {

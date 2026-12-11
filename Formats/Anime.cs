@@ -19,7 +19,8 @@ namespace MrdLevelEditor.Formats;
 /// +0x80 u8 easing to the next keyframe (0 as parent, 1 hold, 2 linear, 3 ease out, 4 ease in), +0x82 u16 easing strength,
 /// +0x84 u8 blend (5 = as parent), +0x87 u8 ignore parent colour, +0x88 u8 do not ease src/pivot,
 /// +0x89/8a/8b stencil func/write/ref, +0x8d u8 wrap mode (0 clamp, 1 repeat), +0x90 i32 mesh index.
-/// Mesh (0x530): 41 x { f32x4 offset, f32x4 RGBA }, u32 columns, u32 rows; (rows+1)(cols+1) grid points then one centre per cell.
+/// Mesh (0x530): 41 x { f32 x,y offset, f32 u,v texture offset (pixels), f32x4 RGBA }, u32 columns, u32 rows;
+/// (rows+1)(cols+1) grid points then one centre per cell.
 /// A resource ID can be another anime: src.x = its seq, src.y = start frame, src.w = keep playing, src.h = mix its draw order with ours.
 /// From the exe: node walk 0x1ae7f0, segments 0x1adcb0, transforms and meshes 0x1b6430, easing 0x1b5e80, nested 0x1b25f0.
 /// Not drawn: particle effects, stencil masks.  Anime y points down.
@@ -34,7 +35,8 @@ public sealed class Anime
         public Vector4[] Colors = Array.Empty<Vector4>();   // TL TR BL BR
     }
 
-    public sealed class MeshGrid { public int Cols, Rows; public Vector2[] Offsets = Array.Empty<Vector2>(); public Vector4[] Colors = Array.Empty<Vector4>(); }
+    /// <summary>Per point: where it moves to (Offsets), where its texture is taken from (Uvs, texture pixels), its colour.</summary>
+    public sealed class MeshGrid { public int Cols, Rows; public Vector2[] Offsets = Array.Empty<Vector2>(), Uvs = Array.Empty<Vector2>(); public Vector4[] Colors = Array.Empty<Vector4>(); }
 
     public readonly record struct Node(int FirstChild, int NextSibling, int KeyCount, int FirstKey);
     public readonly record struct Segment(int Frame, int Type, int Target);
@@ -115,7 +117,8 @@ public sealed class Anime
                 FlipX = (flags & 1) != 0, FlipY = (flags & 2) != 0, Order = BitConverter.ToInt16(b, a + 0xe),
                 Src = new Vector4(F(0x10), F(0x14), F(0x18), F(0x1c)), PivotOffset = new Vector4(F(0x20), F(0x24), F(0x28), F(0x2c)),
                 Scale = new Vector2(F(0x30), F(0x34)), Rot = F(0x38),
-                Colors = Enumerable.Range(0, 4).Select(q => new Vector4(F(0x40 + q * 16), F(0x44 + q * 16), F(0x48 + q * 16), F(0x4c + q * 16))).ToArray(),
+                Colors = new[] { new Vector4(F(0x40), F(0x44), F(0x48), F(0x4c)), new Vector4(F(0x50), F(0x54), F(0x58), F(0x5c)),
+                                 new Vector4(F(0x60), F(0x64), F(0x68), F(0x6c)), new Vector4(F(0x70), F(0x74), F(0x78), F(0x7c)) },
                 Ease = b[a + 0x80], Strength = BitConverter.ToUInt16(b, a + 0x82), BlendMode = b[a + 0x84],
                 OwnColor = b[a + 0x87] != 0, FixedSrc = b[a + 0x88] != 0, MaskOnly = b[a + 0x8a] == 2, Repeat = b[a + 0x8d] == 1,
                 Mesh = BitConverter.ToInt32(b, a + 0x90),
@@ -134,11 +137,12 @@ public sealed class Anime
             long n = cols > 0 && rows > 0 ? ((long)cols + 1) * (rows + 1) + (long)cols * rows : 0;
             if (n is > 0 and <= 41)
             {
-                m = new MeshGrid { Cols = cols, Rows = rows, Offsets = new Vector2[n], Colors = new Vector4[n] };
+                m = new MeshGrid { Cols = cols, Rows = rows, Offsets = new Vector2[n], Uvs = new Vector2[n], Colors = new Vector4[n] };
                 for (int k = 0; k < n; k++)
                 {
                     float F(int o) => BitConverter.ToSingle(b, a + k * 32 + o);
                     m.Offsets[k] = new Vector2(F(0), F(4));
+                    m.Uvs[k] = new Vector2(F(8), F(12));
                     m.Colors[k] = new Vector4(F(16), F(20), F(24), F(28));
                 }
             }
@@ -161,12 +165,24 @@ public sealed class Anime
 public sealed class DrawItem
 {
     public Fad Archive = null!; public int Texture, Order;
+    /// <summary>The layer (node index) of the top-level anime this sprite comes from.</summary>
+    public int Node = -1;
     public RectangleF Src; public bool FlipX, FlipY, Repeat;
     public Matrix3x2 M;                                     // quad-local (0..w, 0..h) -> anime space
     public Vector4[] Colors = Array.Empty<Vector4>();
     public Blend Blend;
     public Vector2[]? MeshPoints; public Vector4[]? MeshColors; public int Cols, Rows;   // quad-local
+    /// <summary>Per mesh point: added to where its texture is read from (texture pixels; the game's exVtx uv).</summary>
+    public Vector2[]? MeshUvs;
+    /// <summary>A picture made by the editor (a particle), drawn instead of <see cref="Texture"/>.</summary>
+    public Surface? Builtin;
+    /// <summary>One particle of an effect key (the preview's approximation).</summary>
+    public bool Particle;
 }
+
+/// <summary>A layer whose key points at something the preview cannot draw as a sprite (an effect, a text).</summary>
+/// <param name="M">the layer's own matrix: its origin is the layer's position (where its pivot lands)</param>
+public sealed record ResMarker(int Node, Matrix3x2 M, string Kind, string Name, int Particles);
 
 /// <summary>A rendered (anime, seq): pixels + the point that sits on the record's position.</summary>
 public sealed class SpriteImage
@@ -190,9 +206,11 @@ public sealed class SpriteImage
 /// <summary>Loads FADs, resolves global texture IDs, caches decoded textures and rendered sprites.</summary>
 public sealed class AssetLibrary
 {
-    readonly PsFs ps;
+    PsFs ps;
     readonly Dictionary<string, Fad> fads = new();
     readonly Dictionary<string, (Fad F, Fad.Entry E)> animeIndex = new();
+    // unsaved edits from the anime editor: shown everywhere in place of the archive's own (null = the anime is gone)
+    readonly Dictionary<string, Anime?> overrides = new();
     // Parsed animes, most recently used last, kept to a byte budget (all of them together are several hundred MB).
     const long AnimeBudget = 48L << 20;
     readonly Dictionary<string, (Anime? A, LinkedListNode<string> Node)> animes = new();
@@ -204,14 +222,42 @@ public sealed class AssetLibrary
     readonly Dictionary<uint, long> textureUsed = new();      // Environment.TickCount64 of the last use
     readonly LinkedList<uint> textureLru = new();
     long textureBytes;
+    // textures the anime editor is showing: never trimmed or evicted (they are slow to bring back)
+    readonly HashSet<uint> pinned = new();
     readonly object gate = new();
 
-    public IReadOnlyCollection<string> AnimeNames => animeIndex.Keys;
-
-    public AssetLibrary()
+    public IReadOnlyCollection<string> AnimeNames
     {
-        ps = new PsFs(GamePaths.AnimeDat);
-        foreach (var name in new[] { "anime.fad", "resident.fad" })
+        get
+        {
+            lock (gate)
+            {
+                if (overrides.Count == 0) return animeIndex.Keys.ToList();
+                return animeIndex.Keys.Where(n => !overrides.TryGetValue(n, out var o) || o != null)
+                    .Concat(overrides.Where(kv => kv.Value != null && !animeIndex.ContainsKey(kv.Key)).Select(kv => kv.Key)).ToList();
+            }
+        }
+    }
+
+    /// <summary>The FADs whose animes are shown, by name.</summary>
+    public static readonly string[] AnimeBanks = { "anime.fad", "resident.fad" };
+
+    /// <summary>The container the animes come from.</summary>
+    public string ArchivePath => ps.Path;
+    public PsFs Container => ps;
+
+    public AssetLibrary() : this(GamePaths.ActiveAnimeDat) { }
+
+    public AssetLibrary(string archive)
+    {
+        ps = new PsFs(archive);
+        Open();
+    }
+
+    void Open()
+    {
+        fads.Clear(); animeIndex.Clear();
+        foreach (var name in AnimeBanks)
         {
             var f = new Fad(ps, name);
             fads[name] = f;
@@ -219,10 +265,51 @@ public sealed class AssetLibrary
         }
     }
 
+    /// <summary>Switch to another archive (e.g. one the anime editor just wrote). Every cache is emptied; overrides are dropped.</summary>
+    public void Reload(string archive)
+    {
+        var next = new PsFs(archive);
+        lock (gate)
+        {
+            ps = next;
+            Open();
+            overrides.Clear();
+            animes.Clear(); animeLru.Clear(); animeBytes = 0;
+            textures.Clear(); textureUsed.Clear(); textureLru.Clear(); textureBytes = 0;
+            variations.Clear(); descriptions.Clear(); loaders.Clear();
+        }
+    }
+
+    public Fad Bank(string name) => fads[name];
+
+    /// <summary>Where an anime lives in the archive (not counting unsaved edits).</summary>
+    public (Fad Fad, Fad.Entry Entry)? Locate(string anime)
+    {
+        lock (gate) return animeIndex.TryGetValue(anime, out var fe) ? fe : null;
+    }
+
+    /// <summary>Show an edited anime in place of the archive's (or a new one); null hides it. See <see cref="ClearOverride"/>.</summary>
+    public void SetOverride(string name, Anime? a)
+    {
+        lock (gate) { overrides[name] = a; descriptions.Remove(name); }
+    }
+
+    public void ClearOverride(string name)
+    {
+        lock (gate) { overrides.Remove(name); descriptions.Remove(name); }
+    }
+
+    /// <summary>A texture of a bank, decoded (for the texture picker).</summary>
+    public Surface? Texture(Fad f, int ordinal) => ordinal >= 0 && ordinal < f.Textures.Count ? GetTexture(f, ordinal) : null;
+
+    /// <summary>What a key's resource ID stands for in a bank: a texture ordinal, or another entry.</summary>
+    public (int Texture, Fad.Entry? Other) ResolveId(Fad f, uint id) => Resolve(f, id);
+
     public Anime? GetAnime(string name)
     {
         lock (gate)
         {
+            if (overrides.TryGetValue(name, out var o)) return o;
             if (animes.TryGetValue(name, out var hit))
             {
                 animeLru.Remove(hit.Node); animeLru.AddLast(hit.Node);
@@ -289,9 +376,24 @@ public sealed class AssetLibrary
         return h;
     }
 
+    static uint Gid(Fad f, int idx) => (f.Name == "anime.fad" ? 0u : 0x10000u) + (uint)idx;
+
+    /// <summary>Is the texture decoded and in memory (so drawing with it does not stall)?</summary>
+    public bool TextureLoaded(Fad f, int idx) { lock (gate) return textures.ContainsKey(Gid(f, idx)); }
+
+    /// <summary>Keep these textures in memory until the next call (null or empty: none).</summary>
+    public void PinTextures(IEnumerable<(Fad F, int Texture)>? set)
+    {
+        lock (gate)
+        {
+            pinned.Clear();
+            if (set != null) foreach (var (f, i) in set) pinned.Add(Gid(f, i));
+        }
+    }
+
     Surface? GetTexture(Fad f, int idx)
     {
-        uint gid = (f.Name == "anime.fad" ? 0u : 0x10000u) + (uint)idx;
+        uint gid = Gid(f, idx);
         // the thumbnails and the preview want the same textures at the same time: one thread loads, the other waits for it
         object loading;
         lock (gate)
@@ -374,15 +476,20 @@ public sealed class AssetLibrary
             textures[gid] = (surf, textureLru.AddLast(gid));
             textureUsed[gid] = Environment.TickCount64;
             textureBytes += surf?.Bytes ?? 0;
-            while (textureBytes > TextureBudget && textureLru.Count > 1) DropOldestTexture();
+            for (var n = textureLru.First; textureBytes > TextureBudget && n != null && n != textureLru.Last;)
+            {
+                var next = n.Next;
+                if (!pinned.Contains(n.Value)) DropTexture(n);
+                n = next;
+            }
         }
         return surf;
     }
 
-    void DropOldestTexture()
+    void DropTexture(LinkedListNode<uint> n)
     {
-        uint victim = textureLru.First!.Value;
-        textureLru.RemoveFirst();
+        uint victim = n.Value;
+        textureLru.Remove(n);
         textures.Remove(victim, out var v);
         textureUsed.Remove(victim);
         textureBytes -= v.S?.Bytes ?? 0;
@@ -396,22 +503,32 @@ public sealed class AssetLibrary
     {
         long cutoff = Environment.TickCount64 - (long)unused.TotalMilliseconds;
         lock (gate)
-            while (textureLru.First is { } n && textureUsed.GetValueOrDefault(n.Value) < cutoff) DropOldestTexture();
+            for (var n = textureLru.First; n != null && textureUsed.GetValueOrDefault(n.Value) < cutoff;)
+            {
+                var next = n.Next;
+                if (!pinned.Contains(n.Value)) DropTexture(n);
+                n = next;
+            }
     }
 
     static readonly Vector4[] White = { Vector4.One, Vector4.One, Vector4.One, Vector4.One };
     readonly record struct Inherit(Matrix3x2 M, Vector4[] Colors, byte Ease, byte Blend);
 
     /// <summary>Sprites of a sequence after it has played for <paramref name="raw"/> frames, in draw order.</summary>
-    public List<DrawItem> Evaluate(Anime a, int seq, float raw)
+    /// <param name="frames">if given, filled with each layer's (node's) matrix and its parent's, for the top-level anime</param>
+    /// <param name="effects">also draw the particles of effect keys (an approximation of the game's; off for map sprites)</param>
+    /// <param name="markers">if given, filled with the layers showing effects, texts and other resources</param>
+    public List<DrawItem> Evaluate(Anime a, int seq, float raw, Dictionary<int, (Matrix3x2 M, Matrix3x2 Parent)>? frames = null,
+        bool effects = false, List<ResMarker>? markers = null)
     {
         var items = new List<DrawItem>();
         int budget = 20000;
-        Walk(a, seq, raw, new Inherit(Matrix3x2.Identity, White, 0, 0), items, 0, ref budget);
+        Walk(a, seq, raw, new Inherit(Matrix3x2.Identity, White, 0, 0), items, 0, ref budget, frames, effects, markers);
         return items.OrderBy(i => i.Order).ToList();        // stable, as in the game
     }
 
-    void Walk(Anime a, int seqId, float raw, Inherit root, List<DrawItem> outp, int nest, ref int budget)
+    void Walk(Anime a, int seqId, float raw, Inherit root, List<DrawItem> outp, int nest, ref int budget,
+        Dictionary<int, (Matrix3x2 M, Matrix3x2 Parent)>? frames = null, bool effects = false, List<ResMarker>? markers = null)
     {
         if (nest > 6 || !a.Seqs.TryGetValue(seqId, out var seq)) return;
         float now = seq.At(raw);
@@ -462,6 +579,7 @@ public sealed class AssetLibrary
             }
             if (!key.OwnColor) own = own.Select((c, i) => c * parent.Colors[i]).ToArray();
             var m = Matrix3x2.CreateScale(scale) * Matrix3x2.CreateRotation(rot) * Matrix3x2.CreateTranslation(po.Z, po.W) * parent.M;
+            if (frames != null && nest == 0) frames[ni] = (m, parent.M);
             var state = new Inherit(m, own, ease, blend);
             if (n.FirstChild >= 0) VisitList(n.FirstChild, state, depth + 1, ref left);
             if (key.Res == 0xffffffff) return;
@@ -480,19 +598,34 @@ public sealed class AssetLibrary
                 }
                 else if (!looping) since = raw - key.Frame;
                 var sub = new List<DrawItem>();
-                Walk(child, (int)key.Src.X, Math.Max(0, key.Src.Y + since), state, sub, nest + 1, ref left);
+                Walk(child, (int)key.Src.X, Math.Max(0, key.Src.Y + since), state, sub, nest + 1, ref left, null, effects);
                 if (key.Src.W == 0)
                 {
                     sub = sub.OrderBy(i => i.Order).ToList();
                     foreach (var i in sub) i.Order = key.Order;
                 }
+                foreach (var i in sub) i.Node = ni;      // the nested anime's sprites belong to this layer
                 outp.AddRange(sub);
+                return;
+            }
+            if (other != null && other.Type != 2)
+            {
+                var at = Matrix3x2.CreateTranslation(-po.X, -po.Y) * m;
+                int s0 = cur;       // the effect starts when its first key in a row of keys on it does
+                while (s0 > n.FirstKey && a.Keys[s0 - 1].Res == key.Res) s0--;
+                var fx = other.Type == 3 ? Effect(a.Archive, other) : null;
+                int shown = 0;
+                if (fx != null && effects && !key.MaskOnly)
+                    shown = AddParticles(a.Archive, fx, (now - a.Keys[s0].Frame) / 60f, at, own, key.Order, ni, outp);
+                if (nest == 0) markers?.Add(new ResMarker(ni, m,
+                    other.Type switch { 3 => "effect", 5 => "text", 4 => "effect shader", _ => $"resource type {other.Type}" },
+                    other.Name, shown));
                 return;
             }
             if (tex < 0 || key.MaskOnly || src.Z <= 0 || src.W <= 0) return;
             var item = new DrawItem
             {
-                Archive = a.Archive, Texture = tex, Order = key.Order, Src = new RectangleF(src.X, src.Y, src.Z, src.W),
+                Archive = a.Archive, Texture = tex, Order = key.Order, Node = ni, Src = new RectangleF(src.X, src.Y, src.Z, src.W),
                 FlipX = key.FlipX, FlipY = key.FlipY, Repeat = key.Repeat, Colors = own,
                 Blend = blend <= 4 ? (Blend)blend : Blend.Alpha, M = Matrix3x2.CreateTranslation(-po.X, -po.Y) * m,
             };
@@ -500,11 +633,12 @@ public sealed class AssetLibrary
             {
                 int w = mesh.Cols, h = mesh.Rows, g = (w + 1) * (h + 1);
                 item.Cols = w; item.Rows = h;
-                item.MeshPoints = new Vector2[g + w * h]; item.MeshColors = new Vector4[g + w * h];
+                item.MeshPoints = new Vector2[g + w * h]; item.MeshColors = new Vector4[g + w * h]; item.MeshUvs = new Vector2[g + w * h];
                 for (int i = 0; i < item.MeshPoints.Length; i++)
                 {
                     var off = morph ? Vector2.Lerp(mesh.Offsets[i], mesh2!.Offsets[i], t) : mesh.Offsets[i];
                     item.MeshPoints[i] = GridPoint(i, w, h) * new Vector2(src.Z, src.W) + off;
+                    item.MeshUvs[i] = morph ? Vector2.Lerp(mesh.Uvs[i], mesh2!.Uvs[i], t) : mesh.Uvs[i];
                     var f = GridPoint(i, w, h);
                     var pc = key.OwnColor ? Vector4.One : Vector4.Lerp(Vector4.Lerp(parent.Colors[0], parent.Colors[1], f.X), Vector4.Lerp(parent.Colors[2], parent.Colors[3], f.X), f.Y);
                     item.MeshColors[i] = MeshColor(i) * pc;
@@ -514,8 +648,74 @@ public sealed class AssetLibrary
         }
     }
 
+    readonly Dictionary<(Fad, int), FairyEffect?> effectCache = new();
+
+    /// <summary>The effect bank entry, read once.</summary>
+    public FairyEffect? Effect(Fad f, Fad.Entry e)
+    {
+        lock (gate) if (effectCache.TryGetValue((f, e.Index), out var hit)) return hit;
+        FairyEffect? fx;
+        try { fx = FairyEffect.Read(f.Blob(e), e.Name); } catch { fx = null; }
+        lock (gate) effectCache[(f, e.Index)] = fx;
+        return fx;
+    }
+
+    static Surface? softDot, square;
+    /// <summary>A white disc fading at its rim, for untextured round particles.</summary>
+    static Surface SoftDot => softDot ??= MakeDot(32, true);
+    static Surface Square => square ??= MakeDot(8, false);
+    static Surface MakeDot(int n, bool round)
+    {
+        var px = new byte[n * n * 4];
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++)
+            {
+                float dx = (x + .5f) / n * 2 - 1, dy = (y + .5f) / n * 2 - 1;
+                float a = round ? Math.Clamp((1 - MathF.Sqrt(dx * dx + dy * dy)) * 3, 0, 1) : 1;
+                byte v = (byte)(a * 255);
+                int o = (y * n + x) * 4;
+                px[o] = px[o + 1] = px[o + 2] = px[o + 3] = v;
+            }
+        return new Surface(n, n, px);
+    }
+
+    int AddParticles(Fad f, FairyEffect fx, float seconds, Matrix3x2 at, Vector4[] tint, int order, int node, List<DrawItem> outp)
+    {
+        var list = fx.At(seconds);
+        var texOf = new Dictionary<int, (int Tex, Surface? S, float W, float H)>();
+        foreach (var p in list)
+        {
+            var e = fx.Emitters[p.Emitter];
+            if (!texOf.TryGetValue(p.Emitter, out var t))
+            {
+                int tex = e.TexRes is >= 0 and <= uint.MaxValue ? Resolve(f, (uint)e.TexRes).Texture : -1;
+                var surf = tex >= 0 ? GetTexture(f, tex) : null;
+                if (surf == null) tex = -1;
+                var (lw, lh) = surf?.LogicalSize ?? (surf?.Width ?? 0, surf?.Height ?? 0);
+                texOf[p.Emitter] = t = (tex, tex < 0 ? (e.ParticleType == 1 ? SoftDot : Square) : null, lw, lh);
+            }
+            RectangleF src;
+            if (t.Tex >= 0)
+            {
+                float cw = t.W / e.DivX, ch = t.H / e.DivY;
+                src = new RectangleF(p.Cell % e.DivX * cw, p.Cell / e.DivX % e.DivY * ch, cw, ch);
+            }
+            else src = new RectangleF(0, 0, t.S!.Width, t.S.Height);
+            var c = p.Color * tint[0];
+            outp.Add(new DrawItem
+            {
+                Archive = f, Texture = t.Tex, Builtin = t.S, Particle = true, Order = order, Node = node, Src = src,
+                Colors = new[] { c, c, c, c },
+                Blend = e.Blend switch { 1 or 4 => Blend.Additive, 2 => Blend.Subtract, 3 => Blend.Multiply, _ => Blend.Alpha },
+                M = Matrix3x2.CreateTranslation(-src.Width / 2, -src.Height / 2) * Matrix3x2.CreateScale(p.Size.X / src.Width, p.Size.Y / src.Height)
+                    * Matrix3x2.CreateRotation(p.Rot) * Matrix3x2.CreateTranslation(p.Pos) * at,
+            });
+        }
+        return list.Count;
+    }
+
     /// <summary>Undeformed position (0..1) of a mesh point: the grid row by row, then one centre per cell.</summary>
-    static Vector2 GridPoint(int i, int cols, int rows)
+    public static Vector2 GridPoint(int i, int cols, int rows)
     {
         int g = (cols + 1) * (rows + 1);
         if (i < g) return new Vector2((float)(i % (cols + 1)) / cols, (float)(i / (cols + 1)) / rows);
@@ -552,7 +752,7 @@ public sealed class AssetLibrary
         bool any = false;
         foreach (var i in items)
         {
-            var tex = GetTexture(i.Archive, i.Texture);
+            var tex = i.Builtin ?? GetTexture(i.Archive, i.Texture);
             if (tex == null) continue;
             any = true;
             float w = i.Src.Width, h = i.Src.Height;
@@ -582,7 +782,8 @@ public sealed class AssetLibrary
     {
         var size = new Vector2(it.Src.Width, it.Src.Height);
         // texture-local position of each point, and where it lands
-        Vector2 U(int i) => Vector2.Transform(GridPoint(i, it.Cols, it.Rows) * size, flip);
+        // the game adds each point's uv offset (texture pixels) after flipping (exe calcCore 0x1e55c0)
+        Vector2 U(int i) => Vector2.Transform(GridPoint(i, it.Cols, it.Rows) * size, flip) + (it.MeshUvs?[i] ?? Vector2.Zero);
         Vector2 ua = U(a), ub = U(b), uc = U(c);
         var t = new[] { Vector2.Transform(it.MeshPoints![a], m), Vector2.Transform(it.MeshPoints[b], m), Vector2.Transform(it.MeshPoints[c], m) };
         var e = new Matrix3x2(ub.X - ua.X, ub.Y - ua.Y, uc.X - ua.X, uc.Y - ua.Y, ua.X, ua.Y);       // barycentric -> local

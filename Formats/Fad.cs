@@ -81,4 +81,8 @@ public sealed class Fad
     }
 
     public byte[] Blob(Entry e) => Read(e.Offset, e.Size);
+
+    /// <summary>Where this FAD starts inside its container.</summary>
+    public long BaseOffset => baseOffset;
+    public FileStream OpenRead() => File.OpenRead(container);
 }

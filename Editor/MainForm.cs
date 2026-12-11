@@ -85,7 +85,11 @@ public sealed class MainForm : Form
             miRedo.Enabled = undo.CanRedo; miRedo.Text = undo.CanRedo ? $"&Redo {undo.RedoName}" : "&Redo";
             UpdateTitle();
         };
-        FormClosing += (_, e) => { if (!ConfirmDiscard()) e.Cancel = true; else if (!noQuietSave) SaveQuietly(); };
+        FormClosing += (_, e) =>
+        {
+            if (!ConfirmDiscard() || !ConfirmAnimeDiscard()) e.Cancel = true;
+            else if (!noQuietSave) SaveQuietly();
+        };
     }
 
     // ------------------------------------------------------------------ layout
@@ -196,7 +200,11 @@ public sealed class MainForm : Form
             "Save to a .dat writes a game-ready compressed stage (via ykcmp.exe); .dec writes raw records.",
             "Controls")));
 
-        ms.Items.AddRange(new ToolStripItem[] { file, edit, view, help });
+        var tools = new ToolStripMenuItem("&Tools");
+        tools.DropDownItems.Add(new ToolStripMenuItem("&Anime editor...", null, (_, _) => OpenAnimeEditor(), Keys.Control | Keys.Shift | Keys.E));
+        tools.DropDownItems.Add(new ToolStripMenuItem("Edit anime of selection", null, (_, _) => EditSelectedAnime(), Keys.Control | Keys.Alt | Keys.E));
+
+        ms.Items.AddRange(new ToolStripItem[] { file, edit, view, tools, help });
         MainMenuStrip = ms;
         var bar = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden };
         foreach (var (mode, text) in new[] { (GizmoMode.Select, "Select (Q)"), (GizmoMode.Move, "Move (W)"), (GizmoMode.Rotate, "Rotate (E)"), (GizmoMode.Scale, "Scale (R)") })
@@ -684,6 +692,10 @@ public sealed class MainForm : Form
         mapMenu.Items.Add("Rename...", null, (_, _) => RenameSelection()).Enabled = any;
         mapMenu.Items.Add($"Move to active layer ({map.ActiveLayer})", null, (_, _) => MoveToActiveLayer()).Enabled = any;
         mapMenu.Items.Add("Save selection as prefab...", null, (_, _) => SavePrefab()).Enabled = any;
+        mapMenu.Items.Add(new ToolStripSeparator());
+        var first = map.Selection.FirstOrDefault(r => r.AnimeName.Length > 0);
+        mapMenu.Items.Add(first == null ? "Edit anime in anime editor" : $"Edit anime {first.AnimeName}:{first.Seq} in anime editor", null,
+            (_, _) => EditSelectedAnime()).Enabled = first != null;
         return mapMenu;
     }
 
@@ -738,6 +750,66 @@ public sealed class MainForm : Form
     }
 
     /// <summary>Pick an anime/seq and apply it to every selected object (one undo step).</summary>
+    // ---- the anime editor
+
+    AnimeWorkspace? animeWs;
+    AnimeEditorForm? animeEditor;
+
+    /// <summary>Anime edits live here (and show on the map) whether or not the editor window is open.</summary>
+    AnimeWorkspace AnimeWs
+    {
+        get
+        {
+            if (animeWs != null) return animeWs;
+            animeWs = new AnimeWorkspace(assets);
+            animeWs.Changed += OnAnimeEdited;
+            return animeWs;
+        }
+    }
+
+    void OnAnimeEdited(string name)
+    {
+        // "" = everything (the archive was saved or swapped)
+        sprites.Forget(name.Length == 0 ? null : new[] { name });
+        spriteDirty = true;
+        if (name.Length == 0) prefabPanel.Invalidate(true);
+    }
+
+    void OpenAnimeEditor(string? anime = null, int? seq = null)
+    {
+        if (animeEditor == null || animeEditor.IsDisposed)
+        {
+            animeEditor = new AnimeEditorForm(AnimeWs);
+            animeEditor.Show();
+        }
+        else
+        {
+            if (animeEditor.WindowState == FormWindowState.Minimized) animeEditor.WindowState = FormWindowState.Normal;
+            animeEditor.Activate();
+        }
+        if (anime != null) animeEditor.OpenAnime(anime, seq);
+    }
+
+    void EditSelectedAnime()
+    {
+        var r = map.Selection.FirstOrDefault(r => r.AnimeName.Length > 0);
+        if (r == null) { Say("Select an object with an anime first"); return; }
+        OpenAnimeEditor(r.AnimeName, r.Seq);
+    }
+
+    /// <summary>Unsaved anime edits: offer to save them to the archive before the editor closes.</summary>
+    bool ConfirmAnimeDiscard()
+    {
+        if (animeWs == null || !animeWs.Dirty) return true;
+        var names = string.Join(", ", animeWs.DirtyDocs.Select(d => d.Name).Take(8)) + (animeWs.DirtyDocs.Count() > 8 ? ", ..." : "");
+        var answer = MessageBox.Show(this, $"Save the anime edits ({names}) to the anime archive?", "Unsaved anime edits",
+            MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+        if (answer == DialogResult.Cancel) return false;
+        if (answer == DialogResult.No) return true;
+        OpenAnimeEditor();
+        return animeEditor!.Save(false);
+    }
+
     void ChangeAnime()
     {
         if (stage == null || map.Selection.Count == 0) return;
