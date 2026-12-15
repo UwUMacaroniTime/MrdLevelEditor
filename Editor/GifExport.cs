@@ -34,18 +34,24 @@ public sealed class GifExporter
     public int LoopStart { get; private set; }
     /// <summary>False: parts of it never line up again, so there is a jump where the GIF restarts.</summary>
     public bool Seamless { get; private set; } = true;
-    public bool Effects { get; }
     readonly int length;
+    readonly float? effects;        // frames they need
+    float repeat;                   // frames after which endless effects repeat
 
     /// <summary>Looks through the sequence; takes a moment.</summary>
     public GifExporter(AssetLibrary assets, Anime anime, int seq, CancellationToken cancel = default)
     {
         this.assets = assets; this.anime = anime; this.seq = seq;
         var info = anime.Seqs[seq];
-        length = info.Length;
-        Repeats = info.Loop != null || length == 0;
-        Effects = assets.UsesEffects(anime, seq);
-        if (Repeats) FindPeriod(info, cancel);
+        var endless = new List<float>();
+        effects = assets.EffectTail(anime, seq, endless);
+        length = info.Loop != null ? info.Length : Math.Max(info.Length, (int)MathF.Ceiling(effects ?? 0));
+        Repeats = info.Loop != null || info.Length == 0 && (effects == null || endless.Count > 0);
+        if (Repeats)
+        {
+            FindPeriod(info, cancel);
+            if (effects is { } tail) FitEffects(info, tail, endless, cancel);
+        }
         else Scan(length + 1, null, cancel);
     }
 
@@ -54,7 +60,7 @@ public sealed class GifExporter
         for (int t = bounds.Count; t < frames; t++)
         {
             cancel.ThrowIfCancellationRequested();
-            var items = assets.Evaluate(anime, seq, t);
+            var items = assets.Evaluate(anime, seq, t, particles: hashes == null, repeat);
             hashes?.Add(Fingerprint(items));
             bounds.Add(AssetLibrary.Bounds(items.Where(x => (x.MeshColors ?? x.Colors).Any(q => q.W > 0.02f)), out var lo, out var hi) ? (lo, hi) : null);
         }
@@ -77,6 +83,26 @@ public sealed class GifExporter
             return;
         }
         Period = info.Loop != null ? step : 300; LoopStart = start; Seamless = false;
+    }
+
+    /// <summary>
+    /// Particles are random, so they are made to repeat along with the rest: after enough time to see them move,
+    /// and if possible when the effects start over anyway. The loop starts once they are in full swing.
+    /// </summary>
+    void FitEffects(Anime.Seq info, float tail, List<float> endless, CancellationToken cancel)
+    {
+        int sprites = Period, step = info.Loop is { } l ? l.End - l.Start : 1;
+        if (endless.Count > 0)
+        {
+            int least = (Math.Max(120, (int)endless.Min()) + sprites - 1) / sprites * sprites;
+            Period = least;
+            for (int p = least; p <= MaxPeriod; p += sprites)
+                if (endless.All(e => Math.Abs(p / e - MathF.Round(p / e)) < 0.01f)) { Period = p; break; }
+        }
+        repeat = Period;
+        while (LoopStart < tail) LoopStart += step;
+        bounds.Clear();
+        Scan(LoopStart + Period, null, cancel);
     }
 
     static int Fingerprint(List<DrawItem> items)
@@ -140,7 +166,7 @@ public sealed class GifExporter
     {
         var buf = new byte[size.Width * size.Height * 4];
         if (background is { } c) MemoryMarshal.Cast<byte, int>(buf).Fill(c.ToArgb());
-        assets.Draw(assets.Evaluate(anime, seq, at), view, buf, size.Width, size.Height);
+        assets.Draw(assets.Evaluate(anime, seq, at, repeat: repeat), view, buf, size.Width, size.Height);
         for (int i = 0; i < buf.Length; i += 4)
         {
             if (background != null) { buf[i + 3] = 255; continue; }
@@ -327,7 +353,6 @@ public sealed class GifExportDialog : Form
         var s = $"{px.Width} x {px.Height} px (game size {natural.Width} x {natural.Height}), ";
         s += plan.Count == 1 ? "still picture" : $"{plan.Count} pictures, {plan.Sum(p => p.Delay) / 100f:0.00} s";
         if (!exporter.Seamless) s += "\nIts parts never line up again, so there is a jump where it restarts.";
-        if (exporter.Effects) s += "\nParticle effects are not included.";
         info.Text = s;
         export.Enabled = true;
     }

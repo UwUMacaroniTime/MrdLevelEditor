@@ -22,8 +22,10 @@ namespace MrdLevelEditor.Formats;
 /// Mesh (0x530): 41 x { f32 x,y offset, f32 u,v texture offset (pixels), f32x4 RGBA }, u32 columns, u32 rows;
 /// (rows+1)(cols+1) grid points then one centre per cell.
 /// A resource ID can be another anime: src.x = its seq, src.y = start frame, src.w = keep playing, src.h = mix its draw order with ours.
-/// From the exe: node walk 0x1ae7f0, segments 0x1adcb0, transforms and meshes 0x1b6430, easing 0x1b5e80, nested 0x1b25f0.
-/// Not drawn: particle effects, stencil masks.  Anime y points down.
+/// Or a particle effect (<see cref="FairyEffect"/>): src.x = loop it, src.y / src.z = its particles follow its position / rotation,
+/// pivot = speed and number of particles in percent. It ignores the key's colour and blend mode.
+/// From the exe: node walk 0x1ae7f0, segments 0x1adcb0, transforms and meshes 0x1b6430, easing 0x1b5e80, nested 0x1b25f0, effects 0x1e0cf0.
+/// Not drawn: stencil masks.  Anime y points down.
 /// </summary>
 public sealed class Anime
 {
@@ -71,6 +73,10 @@ public sealed class Anime
     public List<uint> TextureIds { get; } = new();
     public List<Node> Nodes { get; } = new();
     public List<Key> Keys { get; } = new();
+    /// <summary>A stretch of keyframes that keep one particle effect going. End: the first frame without it.</summary>
+    public sealed record EffectRun(FairyEffect Effect, uint Res, int FirstKey, int LastKey, float Start, float End);
+    /// <summary>By node; filled in by <see cref="AssetLibrary"/>, which can tell what a resource ID is.</summary>
+    internal Dictionary<int, EffectRun[]>? EffectRuns;
     readonly byte[] b;
     readonly int meshOffset, meshCount;
     readonly Dictionary<int, MeshGrid?> meshes = new();
@@ -164,7 +170,8 @@ public sealed class Anime
 /// <summary>One sprite of an evaluated frame, ready to draw.</summary>
 public sealed class DrawItem
 {
-    public Fad Archive = null!; public int Texture, Order;
+    public Fad Archive = null!; public int Texture, Order;  // Texture -1: plain colour
+    public bool Particle, Round;                            // Round: cut to a disc
     public RectangleF Src; public bool FlipX, FlipY, Repeat;
     public Matrix3x2 M;                                     // quad-local (0..w, 0..h) -> anime space
     public Vector4[] Colors = Array.Empty<Vector4>();
@@ -406,22 +413,31 @@ public sealed class AssetLibrary
     }
 
     static readonly Vector4[] White = { Vector4.One, Vector4.One, Vector4.One, Vector4.One };
-    readonly record struct Inherit(Matrix3x2 M, Vector4[] Colors, byte Ease, byte Blend);
+    static readonly Surface Plain = new(4, 4, Enumerable.Repeat((byte)255, 64).ToArray());
+
+    /// <param name="Shift">from the clock of the sequence we are walking to that of <paramref name="From"/></param>
+    readonly record struct Inherit(Matrix3x2 M, Vector4[] Colors, byte Ease, byte Blend, Link? From, float Shift);
+
+    /// <summary>The way up from a node, to find where it was at another time.</summary>
+    /// <param name="Seed">tells apart the particles of nodes, and of the same node in two copies of an anime</param>
+    sealed record Link(Link? Up, float Shift, Anime A, Anime.Seq Seq, int Node, uint Seed);
 
     /// <summary>Sprites of a sequence after it has played for <paramref name="raw"/> frames, in draw order.</summary>
-    public List<DrawItem> Evaluate(Anime a, int seq, float raw)
+    /// <param name="repeat">particle effects that go on forever repeat exactly after this many frames (0: they never do, as in the game)</param>
+    public List<DrawItem> Evaluate(Anime a, int seq, float raw, bool particles = true, float repeat = 0)
     {
         var items = new List<DrawItem>();
         int budget = 20000;
-        Walk(a, seq, raw, new Inherit(Matrix3x2.Identity, White, 0, 0), items, 0, ref budget);
+        Walk(a, seq, raw, new Inherit(Matrix3x2.Identity, White, 0, 0, null, 0), items, 0, particles ? repeat : null, ref budget);
         return items.OrderBy(i => i.Order).ToList();        // stable, as in the game
     }
 
-    void Walk(Anime a, int seqId, float raw, Inherit root, List<DrawItem> outp, int nest, ref int budget)
+    void Walk(Anime a, int seqId, float raw, Inherit root, List<DrawItem> outp, int nest, float? repeat, ref int budget)
     {
         if (nest > 6 || !a.Seqs.TryGetValue(seqId, out var seq)) return;
         float now = seq.At(raw);
         bool looping = seq.Loop != null;
+        var effects = EffectRuns(a);
         VisitList(seq.FirstNode, root, 0, ref budget);
 
         // later siblings first (behind), then a node's children, then the node itself
@@ -436,22 +452,19 @@ public sealed class AssetLibrary
         {
             if (depth > 256) return;
             var n = a.Nodes[ni];
-            int cur = -1, last = n.FirstKey + n.KeyCount - 1;
-            if (n.FirstKey >= 0 && last < a.Keys.Count)
-                for (int k = n.FirstKey; k <= last && a.Keys[k].Frame <= now; k++) cur = k;
-            if (cur < 0)        // root, or not started yet: adds nothing
+            var link = new Link(parent.From, parent.Shift, a, seq, ni, FairyEffect.Mix(parent.From?.Seed ?? 0, ni));
+            if (!KeyAt(a, n, now, parent.Ease, out int cur, out var next, out byte ease, out float t))     // root, or not started yet: adds nothing
             {
-                if (n.FirstChild >= 0) VisitList(n.FirstChild, parent, depth + 1, ref left);
+                if (n.FirstChild >= 0) VisitList(n.FirstChild, parent with { From = link, Shift = 0 }, depth + 1, ref left);
+                if (repeat is { } r && effects.TryGetValue(ni, out var gone)) AddParticles(link, gone, raw, r, outp, ref left);
                 return;
             }
             var key = a.Keys[cur];
-            var next = cur < last ? a.Keys[cur + 1] : null;
-            byte ease = key.Ease != 0 ? key.Ease : parent.Ease, blend = key.BlendMode != 5 ? key.BlendMode : parent.Blend;
-            float t = next == null || ease < 2 ? 0 : Anime.Ease(ease, key.Strength, (now - key.Frame) / (next.Frame - key.Frame));
-            var po = key.PivotOffset; var src = key.Src; var scale = key.Scale; float rot = key.Rot; var colors = key.Colors;
+            byte blend = key.BlendMode != 5 ? key.BlendMode : parent.Blend;
+            var po = key.PivotOffset; var src = key.Src; var colors = key.Colors;
             if (t != 0)
             {
-                po = Vector4.Lerp(po, next!.PivotOffset, t); scale = Vector2.Lerp(scale, next.Scale, t); rot += (next.Rot - rot) * t;
+                po = Vector4.Lerp(po, next!.PivotOffset, t);
                 colors = colors.Select((c, i) => Vector4.Lerp(c, next.Colors[i], t)).ToArray();
                 if (key.FixedSrc) { po.X = key.PivotOffset.X; po.Y = key.PivotOffset.Y; }
                 else src = Vector4.Lerp(src, next.Src, t);
@@ -467,9 +480,10 @@ public sealed class AssetLibrary
                 own = new[] { MeshColor(0), MeshColor(w), MeshColor(br - w), MeshColor(br) };
             }
             if (!key.OwnColor) own = own.Select((c, i) => c * parent.Colors[i]).ToArray();
-            var m = Matrix3x2.CreateScale(scale) * Matrix3x2.CreateRotation(rot) * Matrix3x2.CreateTranslation(po.Z, po.W) * parent.M;
-            var state = new Inherit(m, own, ease, blend);
+            var m = Local(key, next, t, out _) * parent.M;
+            var state = new Inherit(m, own, ease, blend, link, 0);
             if (n.FirstChild >= 0) VisitList(n.FirstChild, state, depth + 1, ref left);
+            if (repeat is { } again && effects.TryGetValue(ni, out var runs)) AddParticles(link, runs, raw, again, outp, ref left);
             if (key.Res == 0xffffffff) return;
             var (tex, other) = Resolve(a.Archive, key.Res);
             if (other is { Type: 2 })
@@ -486,7 +500,8 @@ public sealed class AssetLibrary
                 }
                 else if (!looping) since = raw - key.Frame;
                 var sub = new List<DrawItem>();
-                Walk(child, (int)key.Src.X, Math.Max(0, key.Src.Y + since), state, sub, nest + 1, ref left);
+                float clock = Math.Max(0, key.Src.Y + since);
+                Walk(child, (int)key.Src.X, clock, state with { Shift = raw - clock }, sub, nest + 1, repeat, ref left);
                 if (key.Src.W == 0)
                 {
                     sub = sub.OrderBy(i => i.Order).ToList();
@@ -518,6 +533,194 @@ public sealed class AssetLibrary
                 }
             }
             outp.Add(item);
+        }
+    }
+
+    /// <summary>The keyframe a node is at, and how far it has eased into the next. False: none yet.</summary>
+    static bool KeyAt(Anime a, Anime.Node n, float now, byte parentEase, out int cur, out Anime.Key? next, out byte ease, out float t)
+    {
+        cur = -1; next = null; ease = parentEase; t = 0;
+        int last = n.FirstKey + n.KeyCount - 1;
+        if (n.FirstKey >= 0 && last < a.Keys.Count)
+            for (int k = n.FirstKey; k <= last && a.Keys[k].Frame <= now; k++) cur = k;
+        if (cur < 0) return false;
+        var key = a.Keys[cur];
+        if (cur < last) next = a.Keys[cur + 1];
+        if (key.Ease != 0) ease = key.Ease;
+        if (next != null && ease >= 2) t = Anime.Ease(ease, key.Strength, (now - key.Frame) / (next.Frame - key.Frame));
+        return true;
+    }
+
+    static Matrix3x2 Local(Anime.Key key, Anime.Key? next, float t, out float rot)
+    {
+        var po = key.PivotOffset; var scale = key.Scale; rot = key.Rot;
+        if (t != 0) { po = Vector4.Lerp(po, next!.PivotOffset, t); scale = Vector2.Lerp(scale, next.Scale, t); rot += (next.Rot - rot) * t; }
+        return Matrix3x2.CreateScale(scale) * Matrix3x2.CreateRotation(rot) * Matrix3x2.CreateTranslation(po.Z, po.W);
+    }
+
+    /// <summary>Where a node is (or was, or will be); its rotation is the sum of all rotations above it, as in the game.</summary>
+    static (Matrix3x2 M, float Rot, byte Ease) Where(Link? at, float raw)
+    {
+        if (at == null) return (Matrix3x2.Identity, 0, 0);
+        var up = Where(at.Up, raw + at.Shift);
+        if (!KeyAt(at.A, at.A.Nodes[at.Node], at.Seq.At(raw), up.Ease, out int cur, out var next, out byte ease, out float t)) return up;
+        return (Local(at.A.Keys[cur], next, t, out float rot) * up.M, up.Rot + rot, ease);
+    }
+
+    readonly Dictionary<(Fad, int), FairyEffect?> effects = new();
+
+    /// <summary>The particle effects of an anime by node. Keyframes in a row with the same effect keep one going.</summary>
+    Dictionary<int, Anime.EffectRun[]> EffectRuns(Anime a)
+    {
+        if (a.EffectRuns is { } known) return known;
+        var found = new Dictionary<int, Anime.EffectRun[]>();
+        for (int ni = 0; ni < a.Nodes.Count; ni++)
+        {
+            var n = a.Nodes[ni];
+            int end = n.FirstKey + n.KeyCount;
+            if (n.FirstKey < 0 || end > a.Keys.Count) continue;
+            List<Anime.EffectRun>? runs = null;
+            for (int k = n.FirstKey; k < end; k++)
+            {
+                uint res = a.Keys[k].Res;
+                if (res == 0xffffffff || EffectOf(a.Archive, res) is not { } fx) continue;
+                int first = k;
+                while (k + 1 < end && a.Keys[k + 1].Res == res) k++;
+                float stop = k + 1 < end ? a.Keys[k + 1].Frame : float.PositiveInfinity;
+                if (stop > a.Keys[first].Frame) (runs ??= new()).Add(new Anime.EffectRun(fx, res, first, k, a.Keys[first].Frame, stop));
+            }
+            if (runs != null) found[ni] = runs.ToArray();
+        }
+        return a.EffectRuns = found;
+    }
+
+    FairyEffect? EffectOf(Fad f, uint id)
+    {
+        if (Resolve(f, id).Other is not { Type: 3 } e) return null;
+        lock (gate)
+        {
+            if (effects.TryGetValue((f, e.Index), out var fx)) return fx;
+            try { fx = FairyEffect.Read(f.Blob(e)); } catch { fx = null; }
+            return effects[(f, e.Index)] = fx;
+        }
+    }
+
+    /// <summary>
+    /// When a node's effects play, in frames since its sequence started: those whose particles can still be around.
+    /// An effect that is there at the end of the loop and again at its start just carries on.
+    /// </summary>
+    static List<(float Start, float End, Anime.EffectRun Run, int Nth)> Plays(Anime.Seq seq, Anime.EffectRun[] runs, float raw, float linger)
+    {
+        var plays = new List<(float Start, float End, Anime.EffectRun Run, int Nth)>();
+        if (seq.Loop is not { } loop)
+        {
+            for (int i = 0; i < runs.Length; i++)
+                if (runs[i].Start <= seq.Length) plays.Add((runs[i].Start, runs[i].End <= seq.Length ? runs[i].End : float.PositiveInfinity, runs[i], i));
+            return plays;
+        }
+        int length = loop.End - loop.Start, passes = raw < loop.End ? 0 : (int)((raw - loop.Start) / length);
+        if (passes > 0 && runs.Any(r => r.Start <= loop.Start && r.End >= loop.End))
+            passes = 0;     // never interrupted again
+        else if (passes == 0 && raw >= loop.End) passes = 1;
+        bool forever = passes == 0 && raw >= loop.End;
+        for (int p = Math.Max(0, passes - (int)Math.Min(linger / length, 1e6f) - 2); p <= passes; p++)
+            for (int i = 0; i < runs.Length; i++)
+            {
+                float start = p == 0 ? runs[i].Start : Math.Max(runs[i].Start, loop.Start), end = Math.Min(runs[i].End, loop.End);
+                if (start >= end) continue;
+                start += p * length; end += p * length;
+                if (forever && runs[i].End >= loop.End) end = float.PositiveInfinity;
+                if (plays.Count > 0 && plays[^1].End == start && plays[^1].Run.Res == runs[i].Res) plays[^1] = plays[^1] with { End = end };
+                else plays.Add((start, end, runs[i], p * runs.Length + i));
+            }
+        return plays;
+    }
+
+    void AddParticles(Link node, Anime.EffectRun[] runs, float raw, float repeat, List<DrawItem> outp, ref int left)
+    {
+        var keys = node.A.Keys;
+        static float Speed(Anime.Key k) => k.PivotOffset.X / 100;
+        float linger = runs.Max(r => Speed(keys[r.FirstKey]) is > 0 and var s ? r.Effect.LongestLife / s * 60 : 0);
+        Dictionary<int, FairyEffect.Place>? places = null;
+        foreach (var (start, end, run, nth) in Plays(node.Seq, runs, raw, linger))
+        {
+            // once stopped, it stays where it last was while its particles live on
+            float there = Math.Min(raw, Math.Max(start, end - 1));
+            Anime.Key KeyOf(float at)
+            {
+                float f = node.Seq.At(at); int k = run.FirstKey;
+                while (k < run.LastKey && keys[k + 1].Frame <= f) k++;
+                return keys[k];
+            }
+            var key = KeyOf(there);
+            float speed = Speed(key);
+            double time = (raw - start) / 60.0 * speed, stop = (Math.Min(raw, end) - start) / 60.0 * speed;
+            if (!(speed > 0) || time < 0 || time - stop > run.Effect.LongestLife) continue;
+
+            // whether to go around again is looked up each time the effect is through
+            int passes = int.MaxValue;
+            bool Loops(Anime.Key k) => k.Src.X != 0;
+            if (!Loops(key) || Enumerable.Range(run.FirstKey, run.LastKey - run.FirstKey + 1).Any(k => !Loops(keys[k])))
+                for (passes = 1; passes * run.Effect.PassTime <= stop && Loops(KeyOf(start + (float)(passes * run.Effect.PassTime / speed * 60))); ) passes++;
+
+            var (m, rot, _) = Where(node, there);
+            var scale = new Vector2(MathF.Sqrt(m.M11 * m.M11 + m.M12 * m.M12) * (key.FlipX ? -1 : 1), MathF.Sqrt(m.M21 * m.M21 + m.M22 * m.M22) * (key.FlipY ? -1 : 1));
+            var here = new FairyEffect.Place(m.Translation, rot);
+            FairyEffect.Place BornAt(double at)
+            {
+                int frame = (int)Math.Min(Math.Ceiling(start + at / speed * 60), Math.Ceiling(there));
+                places ??= new();
+                if (places.TryGetValue(frame, out var p)) return p;
+                var w = Where(node, frame);
+                return places[frame] = new FairyEffect.Place(w.M.Translation, w.Rot);
+            }
+
+            IEnumerable<FairyEffect.Emission> Born(FairyEffect.Emitter e)
+            {
+                double from = time - e.LongestLife, round = repeat / 60.0 * speed; float rate = key.PivotOffset.Y / 100;
+                if (repeat <= 0 || passes < int.MaxValue || end < float.PositiveInfinity) return run.Effect.Emissions(e, from, stop, rate, passes);
+                int first = (int)Math.Max(0, from / round), last = (int)(stop / round);
+                return Enumerable.Range(first, last - first + 1).SelectMany(i =>
+                    run.Effect.Emissions(e, from - i * round, Math.Min(stop - i * round, Math.BitDecrement(round)), rate, passes).Select(b => b with { At = b.At + i * round }));
+            }
+
+            uint seed = FairyEffect.Mix(node.Seed, repeat > 0 ? nth % runs.Length : nth);
+            for (int ei = run.Effect.Emitters.Count - 1; ei >= 0; ei--)     // the first one ends up in front
+            {
+                var e = run.Effect.Emitters[ei];
+                int tex = -1; var sheet = new SizeF(Plain.Width, Plain.Height);
+                if (e.Textured)
+                {
+                    tex = Resolve(node.A.Archive, e.Texture).Texture;
+                    if (tex < 0) continue;
+                    var info = node.A.Archive.Textures[tex];
+                    sheet = info.Width > 0 && info.Height > 0 ? new SizeF(info.Width, info.Height) : GetTexture(node.A.Archive, tex) is { } s ? new SizeF(s.Width, s.Height) : default;
+                }
+                float w = tex < 0 ? sheet.Width : sheet.Width / e.DivX, h = tex < 0 ? sheet.Height : sheet.Height / e.DivY;
+                if (w <= 0 || h <= 0) continue;
+                var born = new List<(uint Id, DrawItem Item)>();
+                foreach (var (at, pass, index) in Born(e))
+                {
+                    if (left-- <= 0) break;
+                    uint id = FairyEffect.Mix(FairyEffect.Mix(FairyEffect.Mix(seed, ei), pass), index);
+                    var p = FairyEffect.Spawn(e, id);
+                    var from = BornAt(at);
+                    var now = new FairyEffect.Place(key.Src.Y != 0 ? here.Pos : from.Pos, key.Src.Z != 0 ? here.Rot : from.Rot);
+                    if (FairyEffect.Pose(e, p, (float)(time - at), from, now, scale) is not { } q) continue;
+                    var c = new Vector4(Vector3.Clamp(new(q.Color.X, q.Color.Y, q.Color.Z), Vector3.Zero, tex < 0 ? Vector3.One : new(4)), Math.Clamp(q.Color.W, 0, 1));
+                    if (e.Blend is Blend.Multiply or Blend.Screen) c.W = 1;     // these two do not look at alpha
+                    if (c.W < 1 / 512f) continue;
+                    Vector2 x = (q.Right - q.Left) / w, y = (q.Right + q.Left) / h, corner = q.Centre - q.Right;
+                    int cell = tex < 0 ? 0 : q.Cell;
+                    born.Add((id, new DrawItem
+                    {
+                        Archive = node.A.Archive, Texture = tex, Order = key.Order, Particle = true, Round = e.Round, Blend = e.Blend, Colors = new[] { c },
+                        Src = new RectangleF(cell % e.DivX * w, cell / e.DivX * h, w, h), M = new Matrix3x2(x.X, x.Y, y.X, y.Y, corner.X, corner.Y),
+                    }));
+                }
+                // new ones go in anywhere between the others
+                outp.AddRange(born.OrderBy(b => b.Id).Select(b => b.Item));
+            }
         }
     }
 
@@ -556,20 +759,38 @@ public sealed class AssetLibrary
     /// <summary>Compose sprites straight into locked pixels (e.g. a bitmap's), rows <paramref name="stride"/> bytes apart.</summary>
     public unsafe bool Draw(IEnumerable<DrawItem> items, Matrix3x2 view, byte* dst, int W, int H, int stride)
     {
-        bool any = false;
-        foreach (var i in items)
+        var ready = items.Select(i => (Item: i, Tex: i.Texture < 0 ? Plain : GetTexture(i.Archive, i.Texture)!)).Where(x => x.Tex != null).ToArray();
+        // hundreds of large particles on top of each other are a lot of pixels: share the rows out
+        int bands = ready.Any(x => x.Item.Particle) && W * (long)H > 10000 ? Math.Clamp(Environment.ProcessorCount, 1, 16) : 1;
+        if (bands == 1) DrawRows(ready, view, dst, W, H, stride, 0, H);
+        else
         {
-            var tex = GetTexture(i.Archive, i.Texture);
-            if (tex == null) continue;
-            any = true;
+            nint at = (nint)dst;
+            // thin slices, taken in turn: the particles are rarely spread evenly
+            int slices = Math.Min(H, bands * 4);
+            Parallel.For(0, slices, new ParallelOptions { MaxDegreeOfParallelism = bands },
+                b => DrawRows(ready, view, (byte*)at, W, H, stride, (int)((long)H * b / slices), (int)((long)H * (b + 1) / slices)));
+        }
+        return ready.Length > 0;
+    }
+
+    static unsafe void DrawRows((DrawItem Item, Surface Tex)[] items, Matrix3x2 view, byte* dst, int W, int H, int stride, int y0, int y1)
+    {
+        foreach (var (i, tex) in items)
+        {
             float w = i.Src.Width, h = i.Src.Height;
             var flip = Matrix3x2.CreateScale(i.FlipX ? -1 : 1, i.FlipY ? -1 : 1) * Matrix3x2.CreateTranslation(i.FlipX ? w : 0, i.FlipY ? h : 0);
             var m = i.M * view;
+            if (i.Particle)
+            {
+                Raster.Draw(dst, W, H, stride, tex, i.Src, m, false, i.Colors, i.Blend, y0, y1, null, i.Round);
+                continue;
+            }
             if (i.MeshPoints == null)
             {
                 int f = (i.FlipX ? 1 : 0) | (i.FlipY ? 2 : 0);      // the colours stay with the corners, only the picture flips
                 var c = f == 0 ? i.Colors : new[] { i.Colors[f], i.Colors[1 ^ f], i.Colors[2 ^ f], i.Colors[3 ^ f] };
-                Raster.Draw(dst, W, H, stride, tex, i.Src, flip * m, i.Repeat, c, i.Blend, 0, H);
+                Raster.Draw(dst, W, H, stride, tex, i.Src, flip * m, i.Repeat, c, i.Blend, y0, y1);
                 continue;
             }
             int g = (i.Cols + 1) * (i.Rows + 1);
@@ -579,13 +800,12 @@ public sealed class AssetLibrary
                     int tl = y * (i.Cols + 1) + x, mid = g + y * i.Cols + x;
                     int[] ring = { tl, tl + 1, tl + i.Cols + 2, tl + i.Cols + 1 };
                     for (int e = 0; e < 4; e++)
-                        DrawTriangle(dst, W, H, stride, tex, i, flip, m, ring[e], ring[(e + 1) % 4], mid);
+                        DrawTriangle(dst, W, H, stride, y0, y1, tex, i, flip, m, ring[e], ring[(e + 1) % 4], mid);
                 }
         }
-        return any;
     }
 
-    static unsafe void DrawTriangle(byte* dst, int W, int H, int stride, Surface tex, DrawItem it, Matrix3x2 flip, Matrix3x2 m, int a, int b, int c)
+    static unsafe void DrawTriangle(byte* dst, int W, int H, int stride, int y0, int y1, Surface tex, DrawItem it, Matrix3x2 flip, Matrix3x2 m, int a, int b, int c)
     {
         var size = new Vector2(it.Src.Width, it.Src.Height);
         // texture-local position of each point, and where it lands
@@ -608,7 +828,7 @@ public sealed class AssetLibrary
                 corners[k] = ca + (cb - ca) * q.X + (cc - ca) * q.Y;
             }
         }
-        Raster.Draw(dst, W, H, stride, tex, it.Src, inv * d, it.Repeat, corners, it.Blend, 0, H, t);
+        Raster.Draw(dst, W, H, stride, tex, it.Src, inv * d, it.Repeat, corners, it.Blend, y0, y1, t);
     }
 
     /// <summary>Still picture of a sequence. Falls back to seq 0 / any drawable seq if the requested one draws nothing.</summary>
@@ -623,7 +843,16 @@ public sealed class AssetLibrary
         {
             if (!a.Seqs.TryGetValue(s, out var q)) continue;
             // where the loop starts (an intro may hide or squash things), else the first frame, unless that is blank
-            foreach (var f in new[] { q.Loop?.Start ?? 0f, 0f, q.Length / 2f, q.Length }.Distinct())
+            var at = new List<float> { q.Loop?.Start ?? 0f, 0f, q.Length / 2f, q.Length };
+            var endless = new List<float>();
+            if (EffectTail(a, s, endless) is { } tail)
+            {
+                // once its effects are in full swing, if it goes on; others may take a moment to show anything
+                if (q.Loop is { } l) at.Insert(0, l.Start + (l.End - l.Start) * MathF.Ceiling(tail / (l.End - l.Start)));
+                else if (q.Length == 0 && endless.Count > 0) at.Insert(0, tail);
+                at.AddRange(new[] { tail / 4, 3, tail / 2, tail / 10 });
+            }
+            foreach (var f in at.Distinct())
                 if (RenderFrame(a, s, f, maxSize) is { } r) return r;
         }
         return null;
@@ -634,7 +863,14 @@ public sealed class AssetLibrary
     SpriteImage? RenderFrame(Anime a, int seq, float frame, float maxSize)
     {
         var list = Evaluate(a, seq, frame).Where(i => (i.MeshColors ?? i.Colors).Any(c => c.W > 0)).ToList();
-        if (!Bounds(list, out var min, out var max)) return null;
+        // Sparks can fly a long way: those far from everything else would only shrink the rest of the picture.
+        if (Bounds(list.Where(i => !i.Particle), out var min, out var max))
+        {
+            var room = new Vector2(Math.Max(1024, Math.Max(max.X - min.X, max.Y - min.Y)));
+            var (lo, hi) = (min - room, max + room);
+            list.RemoveAll(i => i.Particle && Bounds(new[] { i }, out var a, out var b) && (a.X < lo.X || a.Y < lo.Y || b.X > hi.X || b.Y > hi.Y));
+        }
+        if (!Bounds(list, out min, out max)) return null;
         // Some backdrops span 16384 units: render those at reduced resolution instead of cropping them.
         float extent = Math.Max(max.X - min.X, max.Y - min.Y);
         // Nor finer than the textures themselves: a backdrop stretched from a small texture gains nothing from more pixels.
@@ -652,6 +888,12 @@ public sealed class AssetLibrary
         float best = 0;
         foreach (var i in items)
         {
+            if (i.Texture < 0)      // no texture, but a disc's edge takes some pixels to show
+            {
+                float size = Math.Min(new Vector2(i.M.M11, i.M.M12).Length() * i.Src.Width, new Vector2(i.M.M21, i.M.M22).Length() * i.Src.Height);
+                if (size > 0) best = Math.Max(best, Math.Min(1, 128 / size));
+                continue;
+            }
             var tex = GetTexture(i.Archive, i.Texture);
             if (tex == null) continue;
             var (lgw, _) = tex.LogicalSize ?? (tex.Width, tex.Height);
@@ -660,15 +902,18 @@ public sealed class AssetLibrary
             float s = Math.Min(sx, sy);
             if (i.MeshPoints != null) s *= 0.5f;    // a mesh can squeeze parts of its picture: allow for it
             if (s > 1e-4f && float.IsFinite(s)) best = Math.Max(best, k / s);
-            else return 1;
+            else if (!i.Particle) return 1;     // (a particle may well start from nothing)
         }
         return best > 0 ? best : 1;
     }
 
-    /// <summary>Particle effects the sequence spawns (they are not drawn).</summary>
-    public bool UsesEffects(Anime a, int seq)
+    /// <summary>Frames (from the sequence's start) after which its effects that play once have no particles left, and the others are in full swing; null if it has no effects.</summary>
+    /// <param name="endless">receives the frames each looping effect takes to start over</param>
+    public float? EffectTail(Anime a, int seq, List<float>? endless = null, int nest = 0)
     {
-        if (!a.Seqs.TryGetValue(seq, out var s)) return false;
+        if (nest > 6 || !a.Seqs.TryGetValue(seq, out var s)) return null;
+        var effects = EffectRuns(a);
+        float? tail = null;
         var todo = new Stack<int>(); var seen = new HashSet<int>();
         todo.Push(s.FirstNode);
         while (todo.Count > 0)
@@ -677,10 +922,25 @@ public sealed class AssetLibrary
             if (ni < 0 || ni >= a.Nodes.Count || !seen.Add(ni)) continue;
             var n = a.Nodes[ni];
             todo.Push(n.FirstChild); todo.Push(n.NextSibling);
+            if (effects.TryGetValue(ni, out var runs))
+                foreach (var r in runs.Where(r => r.Start <= s.Length))
+                {
+                    var k = a.Keys[r.LastKey];
+                    float speed = k.PivotOffset.X / 100, emit = (float)r.Effect.PassTime;
+                    if (k.Src.X != 0 && speed > 0) endless?.Add(emit / speed * 60);
+                    tail = Math.Max(tail ?? 0, speed > 0 ? Math.Min(r.Start + (emit + r.Effect.LongestLife) / speed * 60, 3600) : 0);
+                }
+            int last = -1;
             for (int k = Math.Max(0, n.FirstKey); k < Math.Min(a.Keys.Count, n.FirstKey + n.KeyCount); k++)
-                if (a.Keys[k].Res != 0xffffffff && Resolve(a.Archive, a.Keys[k].Res).Other is { Type: 3 }) return true;
+            {
+                var key = a.Keys[k];
+                if (key.Res == 0xffffffff || key.Frame > s.Length || Resolve(a.Archive, key.Res).Other is not { Type: 2 } e) continue;
+                if (last == (int)key.Src.X) continue;
+                last = (int)key.Src.X;
+                if ((e.Name == a.Name ? a : GetAnime(e.Name)) is { } child && EffectTail(child, last, endless, nest + 1) is { } t) tail = Math.Max(tail ?? 0, key.Frame + t);
+            }
         }
-        return false;
+        return tail;
     }
 
     readonly Dictionary<string, string> descriptions = new();

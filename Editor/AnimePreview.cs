@@ -18,7 +18,11 @@ public sealed class AnimePreview : UserControl
     sealed class Clip
     {
         public required Anime Anime; public required int Seq; public required Anime.Seq Info;
-        public bool Measured, Empty, Effects;
+        public bool Measured, Empty;
+        /// <summary>How long its particle effects need, in frames (0 if it has none).</summary>
+        public float Tail;
+        /// <summary>It ends, and is played again. (A still pose stays, along with effects that never end.)</summary>
+        public bool Restarts;
         public Vector2 Min, Max;
     }
 
@@ -109,7 +113,7 @@ public sealed class AnimePreview : UserControl
             raw += (float)clock.Elapsed.TotalSeconds * Fps;
             clock.Restart();
             // a sequence that ends is played again; a loop, or a still pose with moving parts, just carries on
-            if (c.Info.Loop == null && c.Info.Length > 0 && raw > c.Info.Length + Hold) raw = 0;
+            if (c.Restarts && raw > Math.Max(c.Info.Length, c.Tail) + Hold) raw = 0;
             dirty = true;
         }
         if (dirty) UpdateStatus(c);
@@ -145,7 +149,6 @@ public sealed class AnimePreview : UserControl
         var s = len == 0 ? "Still pose" : $"Frame {(int)now} / {len}  ({len / Fps:0.00} s)";
         if (c.Info.Loop is { } l) s += l.Start > 0 || l.End < len ? $", loops {l.Start}-{l.End}" : ", loops";
         else if (len > 0) s += ", plays once";
-        if (c.Effects) s += "\nParticle effects are not shown.";
         if (status.Text != s) status.Text = s;
     }
 
@@ -178,7 +181,10 @@ public sealed class AnimePreview : UserControl
     {
         var min = new Vector2(float.MaxValue); var max = new Vector2(float.MinValue);
         bool any = false;
-        float span = Math.Max(c.Info.Length, Fps);
+        var endless = new List<float>();
+        c.Tail = assets.EffectTail(c.Anime, c.Seq, endless) ?? 0;
+        c.Restarts = c.Info.Loop == null && (c.Info.Length > 0 || c.Tail > 0 && endless.Count == 0);
+        float span = Math.Max(Math.Max(c.Info.Length, c.Tail), Fps);
         for (int i = 0; i <= 48; i++)
         {
             var items = assets.Evaluate(c.Anime, c.Seq, span * i / 48).Where(x => (x.MeshColors ?? x.Colors).Any(q => q.W > 0.02f));
@@ -187,7 +193,6 @@ public sealed class AnimePreview : UserControl
             any = true;
         }
         c.Min = min; c.Max = max; c.Empty = !any;
-        c.Effects = assets.UsesEffects(c.Anime, c.Seq);
         c.Measured = true;
     }
 
@@ -214,7 +219,7 @@ public sealed class AnimePreview : UserControl
         var sheet = new Bitmap(cell * count, cell);
         if (p.clip is not { } c) return sheet;
         using var g = Graphics.FromImage(sheet);
-        float span = c.Info.Length > 0 ? c.Info.Length : Fps;
+        float span = Math.Max(assets.EffectTail(c.Anime, c.Seq) ?? 0, c.Info.Length > 0 ? c.Info.Length : Fps);
         for (int i = 0; i < count; i++)
         {
             var (img, _) = p.Compose(c, span * i / count, cell, cell, null);

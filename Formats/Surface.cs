@@ -13,6 +13,7 @@ public enum Blend : byte
     Subtract = 2,   // dst - src*a
     Multiply = 3,   // src*dst
     Opaque = 4,     // src
+    Screen = 5,     // src*dst + dst*(1-dst); particles only (theirs is numbered 4)
 }
 
 /// <summary>
@@ -120,9 +121,10 @@ public static unsafe class Raster
     /// <param name="src">source rectangle in texels (may exceed the texture: repeat or clamp decides)</param>
     /// <param name="m">quad-local (0..src.Width, 0..src.Height) -> destination pixels</param>
     /// <param name="tri">three destination points: draw only inside this triangle</param>
+    /// <param name="disc">fade out towards the ellipse that fills the quad (the round particles)</param>
     /// <param name="corners">RGBA tint: one value, or four (top-left, top-right, bottom-left, bottom-right)</param>
     public static void Draw(byte* dst, int dw, int dh, int stride, Surface tex, RectangleF src, Matrix3x2 m,
-                            bool repeat, Vector4[] corners, Blend blend, int yMin, int yMax, Vector2[]? tri = null)
+                            bool repeat, Vector4[] corners, Blend blend, int yMin, int yMax, Vector2[]? tri = null, bool disc = false)
     {
         if (!Matrix3x2.Invert(m, out var inv)) return;
         float w = src.Width, h = src.Height;
@@ -200,6 +202,16 @@ public static unsafe class Raster
                         var cc = Vector4.Lerp(Vector4.Lerp(corners[0], corners[1], u / w), Vector4.Lerp(corners[2], corners[3], u / w), v / h);
                         tb = (int)(cc.Z * cc.W * 256); tg = (int)(cc.Y * cc.W * 256); tr = (int)(cc.X * cc.W * 256); ta = (int)(cc.W * 256);
                     }
+                    if (disc)
+                    {
+                        float dx = u / w * 2 - 1, dy = v / h * 2 - 1, far = dx * dx + dy * dy;
+                        if (far >= 1) continue;
+                        if (far > .81f)
+                        {
+                            int k256 = (int)((1 - MathF.Sqrt(far)) * 2560);
+                            b = b * k256 >> 8; g = g * k256 >> 8; r = r * k256 >> 8; a = a * k256 >> 8;
+                        }
+                    }
                     b = (b * tb) >> 8; g = (g * tg) >> 8; r = (r * tr) >> 8; a = (a * ta) >> 8;
                     switch (blend)
                     {
@@ -211,6 +223,9 @@ public static unsafe class Raster
                             break;
                         case Blend.Multiply:
                             d[0] = (byte)(d[0] * b / 255); d[1] = (byte)(d[1] * g / 255); d[2] = (byte)(d[2] * r / 255);
+                            break;
+                        case Blend.Screen:
+                            d[0] = Sat((d[0] * (b + 255 - d[0]) + 127) / 255); d[1] = Sat((d[1] * (g + 255 - d[1]) + 127) / 255); d[2] = Sat((d[2] * (r + 255 - d[2]) + 127) / 255);
                             break;
                         case Blend.Opaque:
                             d[0] = Sat(b); d[1] = Sat(g); d[2] = Sat(r); d[3] = 255;
