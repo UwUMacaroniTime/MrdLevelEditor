@@ -88,6 +88,7 @@ public sealed class GifExporter
             h.Add((i.FlipX ? 1 : 0) | (i.FlipY ? 2 : 0) | (i.Repeat ? 4 : 0));
             foreach (var c in i.MeshColors ?? i.Colors) h.Add(c);
             foreach (var p in i.MeshPoints ?? Array.Empty<Vector2>()) h.Add(p);
+            foreach (var p in i.MeshUvs ?? Array.Empty<Vector2>()) h.Add(p);
         }
         return h.ToHashCode();
     }

@@ -19,7 +19,8 @@ namespace MrdLevelEditor.Formats;
 /// +0x80 u8 easing to the next keyframe (0 as parent, 1 hold, 2 linear, 3 ease out, 4 ease in), +0x82 u16 easing strength,
 /// +0x84 u8 blend (5 = as parent), +0x87 u8 ignore parent colour, +0x88 u8 do not ease src/pivot,
 /// +0x89/8a/8b stencil func/write/ref, +0x8d u8 wrap mode (0 clamp, 1 repeat), +0x90 i32 mesh index.
-/// Mesh (0x530): 41 x { f32x4 offset, f32x4 RGBA }, u32 columns, u32 rows; (rows+1)(cols+1) grid points then one centre per cell.
+/// Mesh (0x530): 41 x { f32 x,y offset, f32 u,v texture offset (pixels), f32x4 RGBA }, u32 columns, u32 rows;
+/// (rows+1)(cols+1) grid points then one centre per cell.
 /// A resource ID can be another anime: src.x = its seq, src.y = start frame, src.w = keep playing, src.h = mix its draw order with ours.
 /// From the exe: node walk 0x1ae7f0, segments 0x1adcb0, transforms and meshes 0x1b6430, easing 0x1b5e80, nested 0x1b25f0.
 /// Not drawn: particle effects, stencil masks.  Anime y points down.
@@ -34,7 +35,8 @@ public sealed class Anime
         public Vector4[] Colors = Array.Empty<Vector4>();   // TL TR BL BR
     }
 
-    public sealed class MeshGrid { public int Cols, Rows; public Vector2[] Offsets = Array.Empty<Vector2>(); public Vector4[] Colors = Array.Empty<Vector4>(); }
+    /// <summary>Per point: where it moves to (Offsets), where its texture is taken from (Uvs, texture pixels), its colour.</summary>
+    public sealed class MeshGrid { public int Cols, Rows; public Vector2[] Offsets = Array.Empty<Vector2>(), Uvs = Array.Empty<Vector2>(); public Vector4[] Colors = Array.Empty<Vector4>(); }
 
     public readonly record struct Node(int FirstChild, int NextSibling, int KeyCount, int FirstKey);
     public readonly record struct Segment(int Frame, int Type, int Target);
@@ -115,7 +117,8 @@ public sealed class Anime
                 FlipX = (flags & 1) != 0, FlipY = (flags & 2) != 0, Order = BitConverter.ToInt16(b, a + 0xe),
                 Src = new Vector4(F(0x10), F(0x14), F(0x18), F(0x1c)), PivotOffset = new Vector4(F(0x20), F(0x24), F(0x28), F(0x2c)),
                 Scale = new Vector2(F(0x30), F(0x34)), Rot = F(0x38),
-                Colors = Enumerable.Range(0, 4).Select(q => new Vector4(F(0x40 + q * 16), F(0x44 + q * 16), F(0x48 + q * 16), F(0x4c + q * 16))).ToArray(),
+                Colors = new[] { new Vector4(F(0x40), F(0x44), F(0x48), F(0x4c)), new Vector4(F(0x50), F(0x54), F(0x58), F(0x5c)),
+                                 new Vector4(F(0x60), F(0x64), F(0x68), F(0x6c)), new Vector4(F(0x70), F(0x74), F(0x78), F(0x7c)) },
                 Ease = b[a + 0x80], Strength = BitConverter.ToUInt16(b, a + 0x82), BlendMode = b[a + 0x84],
                 OwnColor = b[a + 0x87] != 0, FixedSrc = b[a + 0x88] != 0, MaskOnly = b[a + 0x8a] == 2, Repeat = b[a + 0x8d] == 1,
                 Mesh = BitConverter.ToInt32(b, a + 0x90),
@@ -134,11 +137,12 @@ public sealed class Anime
             long n = cols > 0 && rows > 0 ? ((long)cols + 1) * (rows + 1) + (long)cols * rows : 0;
             if (n is > 0 and <= 41)
             {
-                m = new MeshGrid { Cols = cols, Rows = rows, Offsets = new Vector2[n], Colors = new Vector4[n] };
+                m = new MeshGrid { Cols = cols, Rows = rows, Offsets = new Vector2[n], Uvs = new Vector2[n], Colors = new Vector4[n] };
                 for (int k = 0; k < n; k++)
                 {
                     float F(int o) => BitConverter.ToSingle(b, a + k * 32 + o);
                     m.Offsets[k] = new Vector2(F(0), F(4));
+                    m.Uvs[k] = new Vector2(F(8), F(12));
                     m.Colors[k] = new Vector4(F(16), F(20), F(24), F(28));
                 }
             }
@@ -166,6 +170,8 @@ public sealed class DrawItem
     public Vector4[] Colors = Array.Empty<Vector4>();
     public Blend Blend;
     public Vector2[]? MeshPoints; public Vector4[]? MeshColors; public int Cols, Rows;   // quad-local
+    /// <summary>Per mesh point: added to where its texture is read from (texture pixels; the game's exVtx uv).</summary>
+    public Vector2[]? MeshUvs;
 }
 
 /// <summary>A rendered (anime, seq): pixels + the point that sits on the record's position.</summary>
@@ -500,11 +506,12 @@ public sealed class AssetLibrary
             {
                 int w = mesh.Cols, h = mesh.Rows, g = (w + 1) * (h + 1);
                 item.Cols = w; item.Rows = h;
-                item.MeshPoints = new Vector2[g + w * h]; item.MeshColors = new Vector4[g + w * h];
+                item.MeshPoints = new Vector2[g + w * h]; item.MeshColors = new Vector4[g + w * h]; item.MeshUvs = new Vector2[g + w * h];
                 for (int i = 0; i < item.MeshPoints.Length; i++)
                 {
                     var off = morph ? Vector2.Lerp(mesh.Offsets[i], mesh2!.Offsets[i], t) : mesh.Offsets[i];
                     item.MeshPoints[i] = GridPoint(i, w, h) * new Vector2(src.Z, src.W) + off;
+                    item.MeshUvs[i] = morph ? Vector2.Lerp(mesh.Uvs[i], mesh2!.Uvs[i], t) : mesh.Uvs[i];
                     var f = GridPoint(i, w, h);
                     var pc = key.OwnColor ? Vector4.One : Vector4.Lerp(Vector4.Lerp(parent.Colors[0], parent.Colors[1], f.X), Vector4.Lerp(parent.Colors[2], parent.Colors[3], f.X), f.Y);
                     item.MeshColors[i] = MeshColor(i) * pc;
@@ -582,7 +589,8 @@ public sealed class AssetLibrary
     {
         var size = new Vector2(it.Src.Width, it.Src.Height);
         // texture-local position of each point, and where it lands
-        Vector2 U(int i) => Vector2.Transform(GridPoint(i, it.Cols, it.Rows) * size, flip);
+        // the game adds each point's uv offset (texture pixels) after flipping (exe calcCore 0x1e55c0)
+        Vector2 U(int i) => Vector2.Transform(GridPoint(i, it.Cols, it.Rows) * size, flip) + (it.MeshUvs?[i] ?? Vector2.Zero);
         Vector2 ua = U(a), ub = U(b), uc = U(c);
         var t = new[] { Vector2.Transform(it.MeshPoints![a], m), Vector2.Transform(it.MeshPoints[b], m), Vector2.Transform(it.MeshPoints[c], m) };
         var e = new Matrix3x2(ub.X - ua.X, ub.Y - ua.Y, uc.X - ua.X, uc.Y - ua.Y, ua.X, ua.Y);       // barycentric -> local
